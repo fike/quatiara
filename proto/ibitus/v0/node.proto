@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: Apache-2.0
+syntax = "proto3";
+
+package ibitus.v0;
+
+import "ibitus/v0/common.proto";
+
+// NodeService exposes sovereign node telemetry and lifecycle control (no cluster state).
+service NodeService {
+  rpc GetNodeInfo(GetNodeInfoRequest) returns (GetNodeInfoResponse);
+  rpc GetHealth(GetHealthRequest) returns (GetHealthResponse);
+  rpc ListSystemCotes(ListSystemCotesRequest) returns (ListSystemCotesResponse);
+  rpc Reboot(RebootRequest) returns (RebootResponse);
+  rpc Shutdown(ShutdownRequest) returns (ShutdownResponse);
+}
+
+message GetNodeInfoRequest {}
+
+message GetNodeInfoResponse {
+  string node_id = 1;
+  string trust_domain = 2;
+  string architecture = 3;
+  string kernel_release = 4;
+  string os_version = 5;
+  SlotId active_slot = 6;
+  uint64 uptime_seconds = 7;
+  bool secure_boot_enabled = 8;
+  bool tpm_ready = 9;
+}
+
+message GetHealthRequest {}
+
+message GetHealthResponse {
+  HealthStatus overall = 1;
+  bool clock_synchronized = 2;
+  bool dm_verity_enforced = 3;
+  uint64 ipisd_rss_bytes = 4;
+}
+
+message ListSystemCotesRequest {}
+
+message ListSystemCotesResponse {
+  repeated SystemCotisStatus system_cotes = 1;
+}
+
+message RebootRequest {
+  string reason = 1;
+  bool force = 2;
+}
+
+message RebootResponse {
+  bool accepted = 1;
+  string saga_id = 2;
+}
+
+message ShutdownRequest {
+  string reason = 1;
+  bool force = 2;
+}
+
+message ShutdownResponse {
+  bool accepted = 1;
+  string saga_id = 2;
+}

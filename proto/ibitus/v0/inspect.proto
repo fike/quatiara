@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: Apache-2.0
+syntax = "proto3";
+
+package ibitus.v0;
+
+// InspectService provides zero-SSH structured observability, LSM event streams, and support bundles.
+service InspectService {
+  rpc ListProcesses(ListProcessesRequest) returns (ListProcessesResponse);
+  rpc GetCgroupStats(GetCgroupStatsRequest) returns (GetCgroupStatsResponse);
+  rpc StreamKernelLogs(StreamKernelLogsRequest) returns (stream LogEntry);
+  rpc StreamLsmEvents(StreamLsmEventsRequest) returns (stream LsmEvent);
+  rpc StartPacketCapture(StartPacketCaptureRequest) returns (stream PacketFrame);
+  rpc GenerateSupportBundle(GenerateSupportBundleRequest) returns (stream BundleChunk);
+}
+
+message ProcessSummary {
+  uint32 pid = 1;
+  uint32 ppid = 2;
+  string cotis_id = 3;
+  string comm = 4;
+  uint64 rss_bytes = 5;
+  uint32 open_fds = 6;
+}
+
+message ListProcessesRequest {
+  string cotis_id = 1;
+}
+
+message ListProcessesResponse {
+  repeated ProcessSummary processes = 1;
+}
+
+message GetCgroupStatsRequest {
+  string cotis_id = 1;
+}
+
+message GetCgroupStatsResponse {
+  string cotis_id = 1;
+  uint64 memory_current_bytes = 2;
+  uint64 memory_max_bytes = 3;
+  uint64 cpu_usage_micros = 4;
+  uint32 pids_current = 5;
+  uint64 oom_kills = 6;
+}
+
+message StreamKernelLogsRequest {
+  bool follow = 1;
+  uint32 tail_lines = 2;
+}
+
+message LogEntry {
+  uint64 timestamp_unix_ms = 1;
+  string severity = 2;
+  string facility = 3;
+  string message = 4;
+}
+
+message StreamLsmEventsRequest {
+  string cotis_id = 1;
+  bool denied_only = 2;
+}
+
+message LsmEvent {
+  uint64 timestamp_unix_ms = 1;
+  string cotis_id = 2;
+  string hook = 3;
+  string action = 4;
+  bool allowed = 5;
+  string detail = 6;
+}
+
+message StartPacketCaptureRequest {
+  string target_cotis_id = 1;
+  uint32 max_packets = 2;
+  uint32 snaplen_bytes = 3;
+}
+
+message PacketFrame {
+  uint64 timestamp_unix_ms = 1;
+  bytes payload = 2;
+  bool truncated = 3;
+}
+
+message GenerateSupportBundleRequest {
+  string cotis_id = 1;
+  bool sanitize_secrets = 2;
+}
+
+message BundleChunk {
+  string bundle_id = 1;
+  uint64 offset = 2;
+  bytes data = 3;
+  bool eof = 4;
+}

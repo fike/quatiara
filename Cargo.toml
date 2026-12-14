@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "quatiara"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+license = "Apache-2.0"
+repository = "https://github.com/fike/quatiara"
+documentation = "https://github.com/fike/quatiara/tree/main/docs"
+readme = "README.md"
+authors = ["Fernando Ike and the IbitusOS Contributors"]
+description = "Formal gRPC/Protobuf, WASI 0.3 WIT, SPIFFE, and Cedar default-deny contracts for IbitusOS"
+keywords = ["ibitusos", "grpc", "spiffe", "cedar", "wasi"]
+categories = ["api-bindings", "os", "authentication"]
+
+[dependencies]
+cedar-policy = "4.15"
+prost = "0.14"
+serde = { version = "1.0", features = ["derive"] }
+thiserror = "2.0"
+tonic = { version = "0.14", default-features = false, features = ["codegen", "router", "transport"] }
+tonic-prost = "0.14"
+
+[build-dependencies]
+tonic-prost-build = "0.14"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+dbg_macro = "deny"
+todo = "warn"

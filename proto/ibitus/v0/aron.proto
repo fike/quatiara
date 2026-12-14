@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: Apache-2.0
+syntax = "proto3";
+
+package ibitus.v0;
+
+import "ibitus/v0/common.proto";
+
+// AronService exposes Factotum + Bottom Turtle TPM 2.0 identity status and JWT-SVID minting.
+service AronService {
+  rpc GetTrustBundle(GetTrustBundleRequest) returns (GetTrustBundleResponse);
+  rpc GetAttestationStatus(GetAttestationStatusRequest) returns (GetAttestationStatusResponse);
+  rpc MintJwtSvid(MintJwtSvidRequest) returns (MintJwtSvidResponse);
+  rpc GetClockReadiness(GetClockReadinessRequest) returns (GetClockReadinessResponse);
+}
+
+message GetTrustBundleRequest {
+  string trust_domain = 1;
+}
+
+message GetTrustBundleResponse {
+  string trust_domain = 1;
+  repeated bytes x509_authorities_der = 2;
+  uint64 sequence_number = 3;
+}
+
+message SpireEndpointHealth {
+  string server_name = 1;
+  bool reachable = 2;
+  bool bundle_signature_valid = 3;
+  bool allowlist_in_sync = 4;
+  uint64 last_sync_unix_ms = 5;
+}
+
+message GetAttestationStatusRequest {}
+
+message GetAttestationStatusResponse {
+  SpiffeId node_spiffe_id = 1;
+  bool tpm_resource_manager_ok = 2;
+  repeated SpireEndpointHealth spire_servers = 3;
+  uint64 svid_expires_unix_ms = 4;
+}
+
+message MintJwtSvidRequest {
+  repeated string audience = 1;
+  string subject_cotis_id = 2;
+}
+
+message MintJwtSvidResponse {
+  string token = 1;
+  SpiffeId spiffe_id = 2;
+  uint64 expires_unix_ms = 3;
+}
+
+message GetClockReadinessRequest {}
+
+message GetClockReadinessResponse {
+  bool synchronized = 1;
+  bool rtc_synced = 2;
+  int64 estimated_offset_micros = 3;
+  string source_daemon = 4;
+}

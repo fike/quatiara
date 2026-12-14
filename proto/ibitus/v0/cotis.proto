@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: Apache-2.0
+syntax = "proto3";
+
+package ibitus.v0;
+
+import "ibitus/v0/common.proto";
+
+// CotisService manages atomic multi-tier workload isolation compartments via ocad.
+service CotisService {
+  rpc AllocateCotis(AllocateCotisRequest) returns (AllocateCotisResponse);
+  rpc StartCotis(StartCotisRequest) returns (StartCotisResponse);
+  rpc StopCotis(StopCotisRequest) returns (StopCotisResponse);
+  rpc FreezeCotis(FreezeCotisRequest) returns (FreezeCotisResponse);
+  rpc ThawCotis(ThawCotisRequest) returns (ThawCotisResponse);
+  rpc FreeCotis(FreeCotisRequest) returns (FreeCotisResponse);
+  rpc GetCotis(GetCotisRequest) returns (GetCotisResponse);
+  rpc ListCotes(ListCotesRequest) returns (ListCotesResponse);
+  rpc SnapshotCotis(SnapshotCotisRequest) returns (SnapshotCotisResponse);
+  rpc RestoreCotis(RestoreCotisRequest) returns (RestoreCotisResponse);
+  rpc HotplugResources(HotplugResourcesRequest) returns (HotplugResourcesResponse);
+  rpc AttachDebugCotis(AttachDebugCotisRequest) returns (AttachDebugCotisResponse);
+}
+
+message PrivateMount {
+  string source = 1;
+  string destination = 2;
+  bool read_only = 3;
+  // Uses virtio-fs DAX for read-only shared trees inside MicroVMs (never 9P).
+  bool virtio_fs_dax = 4;
+}
+
+message CotisSpec {
+  string cotis_id = 1;
+  CotisTier tier = 2;
+  string image_ref = 3;
+  repeated string command = 4;
+  map<string, string> env = 5;
+  ResourceLimits limits = 6;
+  repeated PrivateMount mounts = 7;
+  bool trusted_workload = 8;
+  bool requires_io_uring = 9;
+  DiskCacheMode disk_cache_mode = 10;
+  SpiffeId workload_spiffe_id = 11;
+}
+
+message CotisRecord {
+  CotisSpec spec = 1;
+  CotisState state = 2;
+  uint32 pid = 3;
+  uint64 created_unix_ms = 4;
+}
+
+message AllocateCotisRequest {
+  CotisSpec spec = 1;
+}
+
+message AllocateCotisResponse {
+  CotisRecord cotis = 1;
+}
+
+message StartCotisRequest {
+  string cotis_id = 1;
+}
+
+message StartCotisResponse {
+  CotisRecord cotis = 1;
+}
+
+message StopCotisRequest {
+  string cotis_id = 1;
+  uint32 grace_seconds = 2;
+}
+
+message StopCotisResponse {
+  CotisRecord cotis = 1;
+}
+
+message FreezeCotisRequest {
+  string cotis_id = 1;
+}
+
+message FreezeCotisResponse {
+  CotisRecord cotis = 1;
+}
+
+message ThawCotisRequest {
+  string cotis_id = 1;
+}
+
+message ThawCotisResponse {
+  CotisRecord cotis = 1;
+}
+
+message FreeCotisRequest {
+  string cotis_id = 1;
+}
+
+message FreeCotisResponse {
+  bool removed = 1;
+}
+
+message GetCotisRequest {
+  string cotis_id = 1;
+}
+
+message GetCotisResponse {
+  CotisRecord cotis = 1;
+}
+
+message ListCotesRequest {}
+
+message ListCotesResponse {
+  repeated CotisRecord cotes = 1;
+}
+
+message SnapshotCotisRequest {
+  string cotis_id = 1;
+  string snapshot_id = 2;
+}
+
+message SnapshotCotisResponse {
+  string snapshot_id = 1;
+  string digest_sha256 = 2;
+}
+
+message RestoreCotisRequest {
+  string cotis_id = 1;
+  string snapshot_id = 2;
+  // Explicitly audited guard (ADR-0006): must remain false in production.
+  bool allow_dirty_disk_restore = 3;
+}
+
+message RestoreCotisResponse {
+  CotisRecord cotis = 1;
+  bool guest_clock_resynced = 2;
+}
+
+message HotplugResourcesRequest {
+  string cotis_id = 1;
+  ResourceLimits updated_limits = 2;
+}
+
+message HotplugResourcesResponse {
+  CotisRecord cotis = 1;
+}
+
+message AttachDebugCotisRequest {
+  string target_cotis_id = 1;
+  string debug_image_ref = 2;
+  // Mandatory TTL capped at 900 seconds by default-deny Cedar policy.
+  uint32 ttl_seconds = 3;
+  repeated string ebpf_profiles = 4;
+}
+
+message AttachDebugCotisResponse {
+  string debug_cotis_id = 1;
+  uint64 expires_unix_ms = 2;
+}

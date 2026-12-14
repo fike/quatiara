@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: Apache-2.0
+
+name: Bug Report
+description: Report a contract, SPIFFE validation, Cedar policy, or Rust codegen bug in Quatiara.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for helping improve **Quatiara**! Please write bug reports in **English**.
+        If this involves a security vulnerability, stop and use **Private Vulnerability Reporting** per `SECURITY.md`.
+  - type: dropdown
+    id: subsystem
+    attributes:
+      label: Affected Area
+      options:
+        - proto/ibitus/v0 (Protobuf / gRPC contracts)
+        - wit/ibitus-cotis (WASI 0.3 WIT contract)
+        - policy/cedar (Cedar schema & default-deny rules)
+        - src/spiffe.rs (SPIFFE ID validator)
+        - src/policy.rs (Cedar evaluator)
+        - docs/ (Architecture, Threat Model, ADRs)
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal Reproduction Steps
+      description: Commands, test case, or invalid input demonstrating the bug.
+    validations:
+      required: true
+  - type: textarea
+    id: expected_actual
+    attributes:
+      label: Expected vs. Actual Behavior
+      description: Describe what occurred and what the contract/validator should enforce.
+    validations:
+      required: true
+  - type: checkboxes
+    id: triage_checks
+    attributes:
+      label: Preflight Checks
+      options:
+        - label: I confirmed this is NOT an undisclosed security vulnerability (otherwise report privately per SECURITY.md).
+          required: true

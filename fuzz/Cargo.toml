@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "quatiara-fuzz"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.98"
+license = "Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+quatiara = { path = ".." }
+
+[[bin]]
+name = "fuzz_spiffe_and_policy"
+path = "fuzz_targets/fuzz_spiffe_and_policy.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]

@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: Apache-2.0
+syntax = "proto3";
+
+package ibitus.v0;
+
+import "ibitus/v0/common.proto";
+
+// PisasuService manages atomic A/B TUF-verified image updates and tecus saga rollback state.
+service PisasuService {
+  rpc GetSlotStatus(GetSlotStatusRequest) returns (GetSlotStatusResponse);
+  rpc StageUpdate(StageUpdateRequest) returns (StageUpdateResponse);
+  rpc CommitUpdate(CommitUpdateRequest) returns (CommitUpdateResponse);
+  rpc RollbackUpdate(RollbackUpdateRequest) returns (RollbackUpdateResponse);
+  rpc ConfirmBootHealth(ConfirmBootHealthRequest) returns (ConfirmBootHealthResponse);
+  rpc GetSagaStatus(GetSagaStatusRequest) returns (GetSagaStatusResponse);
+}
+
+message SlotMetadata {
+  SlotId slot = 1;
+  bool active = 2;
+  bool bootable = 3;
+  string os_version = 4;
+  string verity_root_hash = 5;
+  uint32 boot_attempts_remaining = 6;
+}
+
+message GetSlotStatusRequest {}
+
+message GetSlotStatusResponse {
+  SlotId active_slot = 1;
+  bool boot_confirmed = 2;
+  repeated SlotMetadata slots = 3;
+}
+
+message StageUpdateRequest {
+  string tuf_target = 1;
+  string expected_verity_root_hash = 2;
+  bool dry_run = 3;
+}
+
+message StageUpdateResponse {
+  string saga_id = 1;
+  SlotId target_slot = 2;
+  bool staged = 3;
+}
+
+message CommitUpdateRequest {
+  string saga_id = 1;
+  bool reboot_immediately = 2;
+}
+
+message CommitUpdateResponse {
+  string saga_id = 1;
+  SlotId next_boot_slot = 2;
+  bool committed = 3;
+}
+
+message RollbackUpdateRequest {
+  string reason = 1;
+}
+
+message RollbackUpdateResponse {
+  string saga_id = 1;
+  SlotId restored_slot = 2;
+  bool rolled_back = 3;
+}
+
+message ConfirmBootHealthRequest {
+  string notes = 1;
+}
+
+message ConfirmBootHealthResponse {
+  SlotId confirmed_slot = 1;
+  string saga_id = 2;
+  bool confirmed = 3;
+}
+
+message GetSagaStatusRequest {
+  string saga_id = 1;
+}
+
+message GetSagaStatusResponse {
+  string saga_id = 1;
+  string state = 2;
+  repeated string completed_steps = 3;
+  string last_error = 4;
+}

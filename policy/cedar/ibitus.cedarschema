@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: Apache-2.0
+namespace Ibitus {
+  entity Principal {
+    spiffe_id: String,
+    trust_domain: String,
+    roles: Set<String>,
+  };
+
+  entity Node {
+    is_system_cotis: Bool,
+    is_host_root: Bool,
+  };
+
+  entity Cotis {
+    is_system_cotis: Bool,
+    is_host_root: Bool,
+  };
+
+  action NodeRead, NodeAdmin, AronRead, AronMintJwt, PisanManage, InspectRead, PisasuRead, PisasuUpdate, StorageManage appliesTo {
+    principal: [Principal],
+    resource: [Node],
+    context: {
+      ttl_seconds: Long,
+    }
+  };
+
+  action CotisManage appliesTo {
+    principal: [Principal],
+    resource: [Cotis],
+    context: {
+      ttl_seconds: Long,
+    }
+  };
+
+  action CotisDebug appliesTo {
+    principal: [Principal],
+    resource: [Node, Cotis],
+    context: {
+      ttl_seconds: Long,
+    }
+  };
+}

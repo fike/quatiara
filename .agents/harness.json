@@ -1,0 +1,7 @@
+{
+  "repo": "quatiara",
+  "scoped_rule_path": "proto/AGENTS.md",
+  "cursor_rule_file": ".cursor/rules/proto-contracts.mdc",
+  "cursor_rule_glob": "proto/**/*.proto,policy/cedar/*,wit/**/*.wit,src/**/*.rs",
+  "cursor_rule_desc": "Quatiara node-sovereign contract, WIT, Cedar, and Rust rules"
+}

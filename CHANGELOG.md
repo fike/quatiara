@@ -1,0 +1,25 @@
+# Changelog
+
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+All notable changes to Quatiara are documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+> **Pre-release status:** No versioned release tag has been published yet pending real-world dogfooding.
+
+### Added
+
+- **Multi-Agent Harness & Zero-Drift Sync (`AGENTS.md`, `proto/AGENTS.md`, `.agents/`, `scripts/sync-agents.sh`)**: Native skills (`author-contract-and-adr`, `tech-writer-docs`, `oss-governance-and-release`, `verify-and-release-gates`, `sync-agent-harness`), subagents (`contract-and-boundary-architect`, `policy-and-spiffe-red-teamer`, `tech-writer`, `release-governance-steward`, `verification-mutant-hunter`), and automated parity projection across Claude Code, Cursor, VS Code, Gemini/Antigravity, and GitHub Copilot.
+- **DCO & Verifiable Release Workflows (`.github/workflows/dco.yml`, `.github/workflows/release.yml`)**: Enforced `Signed-off-by` commit verification on PRs/main and added SHA-pinned contract archival with SLSA Build Provenance and keyless Sigstore Cosign signing (Rekor v2 failover).
+- **Unified Quality Gates & Anti-Panic Lints (`scripts/verify.sh`, `scripts/release-check.sh`, `Cargo.toml`, `.sumex/pipeline.ts`)**: Enabled `[lints.clippy]` forbidding non-test `unwrap_used`/`expect_used`/`panic`/`dbg_macro`, refactored `.sumex/pipeline.ts` into explicit `pre_pr` / `release` / `scheduled` stages (zero `bash -c`), and added automated SPDX, `rustdoc`, SHA-pinning, DCO, link, and SemVer parity scripts.
+- **Speculative CI, Fuzzing & Mutation Gates**: Added [`.sumex/pipeline.ts`](./.sumex/pipeline.ts), [`uirapia.toml`](./uirapia.toml) (`fail_on = "medium"`), [`fuzz/`](./fuzz) (`fuzz_spiffe_and_policy`), and `cargo mutants` gate enforcement.
+- **Protobuf / gRPC Contracts (`proto/ibitus/v0/`)**: Node-sovereign APIs covering `common`, `node`, `cotis`, `aron`, `pisan`, `inspect`, `pisasu`, and `storage`, enforcing the *Principle of Least Awareness*.
+- **WASI 0.3 Capability Contract (`wit/ibitus-cotis/world.wit`)**: Strict zero-ambient-authority WIT world (`ibitus:cotis@0.1.0`) for Tier 3 Capability Cotes.
+- **Cedar Authorization Schema & Policies (`policy/cedar/`)**: Typed schema and default-deny policy set gating operator, auditor, updater, and debugger roles while explicitly forbidding debug attachment to system cotes, host root, or TTL > 900 seconds.
+- **Rust Crate (`quatiara`)**: `#![forbid(unsafe_code)]` library generating `tonic`/`prost` v0 bindings alongside strict SPIFFE ID validation and Cedar policy evaluation.
+- **Architecture, Threat Model & ADRs (`docs/`)**: Reference architecture, security threat model, `docs/SUMMARY.md`, and ADRs 0001–0007 resolving Day-0 bootstrap, `ntpd-rs` clock gate, `ipisd` event loop, Cedar PEP boundaries, encrypted state storage, microVM guest init/snapshot safety, and static docs/portal architecture.
+- **OpenSSF Governance & CI**: Apache-2.0 licensing, `SECURITY.md`, `GOVERNANCE.md`, `deny.toml`, `clippy.toml`, CodeQL, Dependabot, and SHA-pinned OpenSSF Scorecard workflows.

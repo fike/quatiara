@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: Apache-2.0
+syntax = "proto3";
+
+package ibitus.v0;
+
+// PisanService controls node networking, WireGuard mesh tunnels, and raicus eBPF datapaths.
+service PisanService {
+  rpc ListInterfaces(ListInterfacesRequest) returns (ListInterfacesResponse);
+  rpc ConfigureInterface(ConfigureInterfaceRequest) returns (ConfigureInterfaceResponse);
+  rpc ConfigureWireGuardPeer(ConfigureWireGuardPeerRequest) returns (ConfigureWireGuardPeerResponse);
+  rpc GetMeshStatus(GetMeshStatusRequest) returns (GetMeshStatusResponse);
+  rpc GetDatapathStats(GetDatapathStatsRequest) returns (GetDatapathStatsResponse);
+}
+
+message NetworkInterface {
+  string name = 1;
+  uint32 ifindex = 2;
+  bool up = 3;
+  uint32 mtu = 4;
+  repeated string cidr_addrs = 5;
+}
+
+message ListInterfacesRequest {}
+
+message ListInterfacesResponse {
+  repeated NetworkInterface interfaces = 1;
+}
+
+message ConfigureInterfaceRequest {
+  string name = 1;
+  uint32 mtu = 2;
+  repeated string cidr_addrs = 3;
+  uint32 vlan_id = 4;
+}
+
+message ConfigureInterfaceResponse {
+  NetworkInterface interface = 1;
+}
+
+message ConfigureWireGuardPeerRequest {
+  string interface_name = 1;
+  string peer_public_key_b64 = 2;
+  string endpoint = 3;
+  repeated string allowed_ips = 4;
+  uint32 persistent_keepalive_secs = 5;
+}
+
+message ConfigureWireGuardPeerResponse {
+  bool configured = 1;
+}
+
+message GetMeshStatusRequest {}
+
+message GetMeshStatusResponse {
+  bool wireguard_active = 1;
+  bool asoium_l4_mtls_active = 2;
+  bool raicus_sockmap_loaded = 3;
+  uint32 active_peers = 4;
+}
+
+message GetDatapathStatsRequest {}
+
+message GetDatapathStatsResponse {
+  uint64 sockmap_bypassed_packets = 1;
+  uint64 asoium_mtls_connections = 2;
+  uint64 lsm_denied_connects = 3;
+  uint64 dropped_packets = 4;
+}

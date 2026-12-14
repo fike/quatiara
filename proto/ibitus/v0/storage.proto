@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: Apache-2.0
+syntax = "proto3";
+
+package ibitus.v0;
+
+// StorageService manages the TPM-sealed encrypted state partition, OCI blobs, and Cotis volumes (ADR-0005).
+service StorageService {
+  rpc GetStatePartitionStatus(GetStatePartitionStatusRequest) returns (GetStatePartitionStatusResponse);
+  rpc PullImage(PullImageRequest) returns (PullImageResponse);
+  rpc ListImages(ListImagesRequest) returns (ListImagesResponse);
+  rpc PruneImages(PruneImagesRequest) returns (PruneImagesResponse);
+  rpc CreateVolume(CreateVolumeRequest) returns (CreateVolumeResponse);
+  rpc DeleteVolume(DeleteVolumeRequest) returns (DeleteVolumeResponse);
+  rpc ListVolumes(ListVolumesRequest) returns (ListVolumesResponse);
+}
+
+message GetStatePartitionStatusRequest {}
+
+message GetStatePartitionStatusResponse {
+  bool encrypted = 1;
+  bool tpm_pcr_sealed = 2;
+  uint64 total_bytes = 3;
+  uint64 free_bytes = 4;
+  string filesystem = 5;
+}
+
+message PullImageRequest {
+  string image_ref = 1;
+  string expected_digest_sha256 = 2;
+}
+
+message ImageRecord {
+  string image_ref = 1;
+  string digest_sha256 = 2;
+  uint64 size_bytes = 3;
+  uint64 pulled_unix_ms = 4;
+}
+
+message PullImageResponse {
+  ImageRecord image = 1;
+}
+
+message ListImagesRequest {}
+
+message ListImagesResponse {
+  repeated ImageRecord images = 1;
+}
+
+message PruneImagesRequest {
+  bool unused_only = 1;
+}
+
+message PruneImagesResponse {
+  uint64 reclaimed_bytes = 1;
+  uint32 removed_count = 2;
+}
+
+message VolumeRecord {
+  string volume_id = 1;
+  uint64 size_bytes = 2;
+  string mount_path = 3;
+  bool encrypted = 4;
+}
+
+message CreateVolumeRequest {
+  string volume_id = 1;
+  uint64 size_bytes = 2;
+}
+
+message CreateVolumeResponse {
+  VolumeRecord volume = 1;
+}
+
+message DeleteVolumeRequest {
+  string volume_id = 1;
+}
+
+message DeleteVolumeResponse {
+  bool deleted = 1;
+}
+
+message ListVolumesRequest {}
+
+message ListVolumesResponse {
+  repeated VolumeRecord volumes = 1;
+}

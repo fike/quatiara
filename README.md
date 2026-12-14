@@ -1,0 +1,58 @@
+# Quatiara
+
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+**Quatiara** *(from Old Tupi **kuatiara** — **"writings / formal records"**)* is the node-sovereign API standard library, authorization schema, and architectural decision repository for **IbitusOS** — written in **Rust 2024** (`#![forbid(unsafe_code)]`) under **Apache-2.0**.
+
+- **Portal:** [https://fike.github.io/ibitus-os/](https://fike.github.io/ibitus-os/) · **Docs Portal:** [https://fike.github.io/ibitus-os/docs/](https://fike.github.io/ibitus-os/docs/)
+- **Documentation Hub:** [`docs/README.md`](./docs/README.md) · **ADRs:** [`docs/adr/`](./docs/adr/README.md)
+
+---
+
+## Scope & Principle of Least Awareness
+
+Quatiara enforces a strict boundary between sovereign IbitusOS nodes and external orchestrators:
+
+- **Node-Sovereign gRPC Contracts (`proto/ibitus/v0/`):** Seven typed RPC services (`NodeService`, `CotisService`, `AronService`, `PisanService`, `InspectService`, `PisasuService`, `StorageService`) modeling only local hardware, Cotes, networking, observability, and A/B slots — never cluster schedulers.
+- **WASI 0.3 Capability Contract (`wit/ibitus-cotis/world.wit`):** Zero-ambient-authority WIT world (`ibitus:cotis@0.1.0`) for Tier 3 Wasmtime components (`identity`, `telemetry`, `lifecycle`).
+- **Cedar Default-Deny Authorization (`policy/cedar/`):** Strongly typed `ibitus.cedarschema` and baseline `default-deny.cedar` barring `Debug Cotes` from System Cotes, host root namespaces, or TTLs exceeding 900 s.
+- **Rust Crate (`src/`, `#![forbid(unsafe_code)]`):** Generates `tonic`/`prost` stubs alongside strict single-SAN SPIFFE URI validation (`SpiffeId::parse`) and Cedar policy evaluation (`PolicyEvaluator`).
+
+> **Implementation Scope (Dogfood MVP vs. Phases 2–3):** All 7 `ibitus.v0` services (`NodeService`, `CotisService`, `AronService`, `PisanService`, `InspectService`, `PisasuService`, `StorageService`), `SpiffeId::parse`, Cedar `PolicyEvaluator`, `boasaba::TierMapper`, and live `boasaba::BoasabaClient` mTLS RPC bridging are active in the IbitusOS Dogfood MVP; Tier 2 Firecracker/Cloud Hypervisor VMMs, Wasmtime WASI 0.3 runtime execution, `raicus` eBPF `sockmap`/LSM programs, `asoium`, and dual-SPIRE HA server clusters remain scheduled for Phases 2–3.
+
+---
+
+## Related Repositories
+
+| Repository | Responsibility | Docs Link |
+| :--- | :--- | :--- |
+| **`quatiara`** | Formal `.proto`/WIT contracts, Cedar schemas/policies, ADRs, Threat Model & Rust bindings | [`docs/README.md`](./docs/README.md) |
+| [`ibitus-os`](../ibitus-os) | Host Rust control/data-plane workspace (`tecus`, `ipisd`, `oquenad`, `ibctl`) & web portal | [`ibitus-os` Docs](https://fike.github.io/ibitus-os/docs/) |
+| [`monangar`](../monangar) | Reproducible Linux `6.12.121` KSPP kernel + signed UKI + EROFS + `dm-verity` PoC harness | [`monangar/docs/README.md`](../monangar/docs/README.md) |
+| [`boasaba`](../boasaba) | Fail-closed CRI/Nomad external orchestrator bridge consuming **only** `quatiara` | [`boasaba/README.md`](../boasaba/README.md) |
+
+---
+
+## Verification & Quality Gates
+
+- **Statement coverage:** `95.17%` lines (`cargo-llvm-cov`)
+- **Mutation testing:** `43` tested, `0` missed (`cargo-mutants`)
+- **AppSec scan:** `0` findings (`uirapia scan .`)
+
+```bash
+./scripts/test-sync-agents.sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --manifest-path fuzz/Cargo.toml --bins -- -D warnings
+cargo test --workspace --locked
+cargo mutants --no-shuffle -j 8 --timeout 30
+cargo deny check
+cargo llvm-cov --workspace --summary-only --fail-under-lines 80
+uirapia scan .
+```
+
+The speculative CI DAG lives in [`.sumex/pipeline.ts`](./.sumex/pipeline.ts) with AppSec policy in [`uirapia.toml`](./uirapia.toml).
+
+## License
+
+Licensed under the [Apache License, Version 2.0](./LICENSE). See [`NOTICE`](./NOTICE), [`SECURITY.md`](./SECURITY.md), [`GOVERNANCE.md`](./GOVERNANCE.md), and [`AGENTS.md`](./AGENTS.md).

@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: Apache-2.0
+syntax = "proto3";
+
+package ibitus.v0;
+
+// SPIFFE cryptographic workload or node identity (RFC/SPIFFE URI).
+message SpiffeId {
+  string trust_domain = 1;
+  string path = 2;
+}
+
+// Compute and cgroup v2 resource constraints for a Cotis.
+message ResourceLimits {
+  uint64 memory_max_bytes = 1;
+  uint64 cpu_quota_micros = 2;
+  uint64 cpu_period_micros = 3;
+  uint32 pids_max = 4;
+  uint64 io_weight = 5;
+}
+
+// Multi-tier isolation engine selection enforced by ocad.
+enum CotisTier {
+  COTIS_TIER_UNSPECIFIED = 0;
+  // Tier 1: OCI native container (youki/crun + Landlock + seccomp + UserNS).
+  COTIS_TIER_OCI = 1;
+  // Tier 2A: Ephemeral KVM microVM (Firecracker) for untrusted/serverless workloads.
+  COTIS_TIER_MICROVM_EPHEMERAL = 2;
+  // Tier 2B: Stateful KVM microVM (Cloud Hypervisor) for low-p99 multi-tenant services.
+  COTIS_TIER_MICROVM_STATEFUL = 3;
+  // Tier 3: Capability WASI 0.3 / Wasmtime component with zero ambient authority.
+  COTIS_TIER_WASI_CAPABILITY = 4;
+}
+
+// Lifecycle states of an allocated Cotis.
+enum CotisState {
+  COTIS_STATE_UNSPECIFIED = 0;
+  COTIS_STATE_ALLOCATED = 1;
+  COTIS_STATE_RUNNING = 2;
+  COTIS_STATE_FROZEN = 3;
+  COTIS_STATE_STOPPED = 4;
+  COTIS_STATE_FAILED = 5;
+}
+
+// Block cache durability mode for MicroVM disks (ADR-0006).
+// WRITEBACK is mandatory for stateful workloads; UNSAFE is prohibited in production.
+enum DiskCacheMode {
+  DISK_CACHE_MODE_UNSPECIFIED = 0;
+  DISK_CACHE_MODE_WRITEBACK = 1;
+  DISK_CACHE_MODE_WRITETHROUGH = 2;
+  DISK_CACHE_MODE_DIRECT_SYNC = 3;
+}
+
+// Immutable A/B boot slot identifier.
+enum SlotId {
+  SLOT_ID_UNSPECIFIED = 0;
+  SLOT_ID_A = 1;
+  SLOT_ID_B = 2;
+}
+
+// Overall readiness/health state for a node or System Cotis.
+enum HealthState {
+  HEALTH_STATE_UNSPECIFIED = 0;
+  HEALTH_STATE_HEALTHY = 1;
+  HEALTH_STATE_DEGRADED = 2;
+  HEALTH_STATE_UNHEALTHY = 3;
+}
+
+message HealthStatus {
+  HealthState state = 1;
+  string message = 2;
+}
+
+// Status snapshot of one of the six compartmentalized System Cotes.
+message SystemCotisStatus {
+  string name = 1;
+  bool running = 2;
+  uint32 pid = 3;
+  uint64 restart_count = 4;
+  uint64 memory_current_bytes = 5;
+  HealthStatus health = 6;
+}

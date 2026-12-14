@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: Apache-2.0
+
+name: Feature or ADR Proposal
+description: Propose a new ibitus.v0 contract extension, WIT interface, Cedar action, or ADR.
+title: "[ADR]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Major contract or trust-boundary changes in **Quatiara** require an ADR under `docs/adr/`.
+        Please keep proposals concise and written in **English**.
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Problem Statement & Horizon Scope
+      description: Explain which IbitusOS phase and hypothesis (H1–H5) this proposal supports.
+    validations:
+      required: true
+  - type: textarea
+    id: contract_change
+    attributes:
+      label: Proposed Proto / WIT / Cedar Surface
+      description: Detail new RPCs, messages, WIT interfaces, or Cedar actions/conditions.
+    validations:
+      required: true
+  - type: textarea
+    id: least_awareness
+    attributes:
+      label: Principle of Least Awareness & Security Review
+      description: Confirm no cluster/scheduler state leaks into node contracts and describe trust-boundary impacts.
+    validations:
+      required: true
