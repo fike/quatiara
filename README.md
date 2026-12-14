@@ -20,6 +20,8 @@ Quatiara enforces a strict boundary between sovereign IbitusOS nodes and externa
 
 > **Implementation Scope (Dogfood MVP vs. Phases 2–3):** All 7 `ibitus.v0` services (`NodeService`, `CotisService`, `AronService`, `PisanService`, `InspectService`, `PisasuService`, `StorageService`), `SpiffeId::parse`, Cedar `PolicyEvaluator`, `boasaba::TierMapper`, and live `boasaba::BoasabaClient` mTLS RPC bridging are active in the IbitusOS Dogfood MVP; Tier 2 Firecracker/Cloud Hypervisor VMMs, Wasmtime WASI 0.3 runtime execution, `raicus` eBPF `sockmap`/LSM programs, `asoium`, and dual-SPIRE HA server clusters remain scheduled for Phases 2–3.
 
+![IbitusOS Four-Repository Architecture and Least-Awareness Boundaries](./docs/assets/four-repo-topology.svg)
+
 ---
 
 ## Related Repositories
