@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-> **Pre-release status:** No versioned release tag has been published yet pending real-world dogfooding.
+## [0.1.0] - 2026-12-18
 
 ### Added
 
@@ -23,3 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Rust Crate (`quatiara`)**: `#![forbid(unsafe_code)]` library generating `tonic`/`prost` v0 bindings alongside strict SPIFFE ID validation and Cedar policy evaluation.
 - **Architecture, Threat Model & ADRs (`docs/`)**: Reference architecture, security threat model, `docs/SUMMARY.md`, and ADRs 0001–0007 resolving Day-0 bootstrap, `ntpd-rs` clock gate, `ipisd` event loop, Cedar PEP boundaries, encrypted state storage, microVM guest init/snapshot safety, and static docs/portal architecture.
 - **OpenSSF Governance & CI**: Apache-2.0 licensing, `SECURITY.md`, `GOVERNANCE.md`, `deny.toml`, `clippy.toml`, CodeQL, Dependabot, and SHA-pinned OpenSSF Scorecard workflows.
+
+### Changed & Fixed
+
+- **Wave A Feature-Matrix & Policy Hardening (`#2`, `#3`, `#4`)**: Verified `quatiara` across all feature combinations (`default`, `--no-default-features`, `client-transport`, `grpc-transport`, `--all-features`), tightened strict SPIFFE trust-domain/path validation and Cedar default-deny checks, aligned fuzz `cargo-deny` validation, and verified `97.84%` default / `94.15%` `--all-features` line coverage with Uirapia v0.3.0 (`0` findings, SARIF 2.1.0, CycloneDX 1.6 SBOM, OpenVEX v0.2.0).
