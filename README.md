@@ -4,7 +4,7 @@
 
 **Quatiara** *(from Old Tupi **kuatiara** — **"writings / formal records"**)* is the node-sovereign API standard library, authorization schema, and architectural decision repository for **IbitusOS** — written in **Rust 2024** (`#![forbid(unsafe_code)]`) under **Apache-2.0**.
 
-- **Portal:** [https://fike.github.io/ibitus-os/](https://fike.github.io/ibitus-os/) · **Docs Portal:** [https://fike.github.io/ibitus-os/docs/](https://fike.github.io/ibitus-os/docs/)
+- **Portal:** [https://fike.github.io/ibitus-os/](https://fike.github.io/ibitus-os/) · **Docs Portal:** [https://fike.github.io/ibitus-os/docs/](https://fike.github.io/ibitus-os/docs/) · **Components:** [Component Deep-Dive](https://fike.github.io/ibitus-os/docs/explanation/components-deep-dive.html) · **Concepts:** [Core Concepts & Glossary](https://fike.github.io/ibitus-os/docs/explanation/concepts-and-glossary.html)
 - **Documentation Hub:** [`docs/README.md`](./docs/README.md) · **ADRs:** [`docs/adr/`](./docs/adr/README.md)
 
 ---
@@ -29,7 +29,7 @@ Quatiara enforces a strict boundary between sovereign IbitusOS nodes and externa
 | Repository | Responsibility | Docs Link |
 | :--- | :--- | :--- |
 | **`quatiara`** | Formal `.proto`/WIT contracts, Cedar schemas/policies, ADRs, Threat Model & Rust bindings | [`docs/README.md`](./docs/README.md) |
-| [`ibitus-os`](../ibitus-os) | Host Rust control/data-plane workspace (`tecus`, `ipisd`, `oquenad`, `ibctl`) & web portal | [`ibitus-os` Docs](https://fike.github.io/ibitus-os/docs/) |
+| [`ibitus-os`](../ibitus-os) | 10-crate host Rust workspace (`ipisd`, `ibitus-cotis-rt`, 6 System Cotes, `tecus`, `ibctl`) & web portal | [`ibitus-os` Docs](https://fike.github.io/ibitus-os/docs/) |
 | [`monangar`](../monangar) | Reproducible Linux `6.12.121` KSPP kernel + signed UKI + EROFS + `dm-verity` PoC harness | [`monangar/docs/README.md`](../monangar/docs/README.md) |
 | [`boasaba`](../boasaba) | Fail-closed CRI/Nomad external orchestrator bridge consuming **only** `quatiara` | [`boasaba/README.md`](../boasaba/README.md) |
 
