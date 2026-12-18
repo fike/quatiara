@@ -3,8 +3,11 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "policy")]
 pub mod policy;
 pub mod spiffe;
+#[cfg(feature = "client-transport")]
+pub mod transport;
 
 /// WASI 0.3 (`ibitus:cotis@0.1.0`) WIT world specification for Tier 3 Capability Cotes.
 pub const WIT_CONTRACT: &str = include_str!("../wit/ibitus-cotis/world.wit");
@@ -27,6 +30,8 @@ mod tests {
         assert!(WIT_CONTRACT.contains("package ibitus:cotis@0.1.0;"));
         assert!(WIT_CONTRACT.contains("world workload-cotis"));
         assert!(WIT_CONTRACT.contains("import identity;"));
+        assert!(WIT_CONTRACT.contains("record jwt-svid"));
+        assert!(WIT_CONTRACT.contains("expires-unix-ms: u64"));
     }
 
     #[test]

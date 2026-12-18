@@ -7,16 +7,18 @@ namespace Ibitus {
   };
 
   entity Node {
+    trust_domain: String,
     is_system_cotis: Bool,
     is_host_root: Bool,
   };
 
   entity Cotis {
+    trust_domain: String,
     is_system_cotis: Bool,
     is_host_root: Bool,
   };
 
-  action NodeRead, NodeAdmin, AronRead, AronMintJwt, PisanManage, InspectRead, PisasuRead, PisasuUpdate, StorageManage appliesTo {
+  action NodeRead, NodeAdmin, AronRead, AronMintJwt, PisanManage, InspectRead, InspectCapture, InspectExportUnsanitized, PisasuRead, PisasuUpdate, StorageManage appliesTo {
     principal: [Principal],
     resource: [Node],
     context: {
@@ -34,7 +36,7 @@ namespace Ibitus {
 
   action CotisDebug appliesTo {
     principal: [Principal],
-    resource: [Node, Cotis],
+    resource: [Cotis],
     context: {
       ttl_seconds: Long,
     }

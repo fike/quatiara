@@ -12,27 +12,112 @@ use quatiara::spiffe::SpiffeId;
 static DEFAULT_EVALUATOR: LazyLock<PolicyEvaluator> =
     LazyLock::new(|| PolicyEvaluator::new_default().expect("default policy must compile"));
 
+const ACTIONS: [Action; 13] = [
+    Action::NodeRead,
+    Action::NodeAdmin,
+    Action::CotisManage,
+    Action::CotisDebug,
+    Action::AronRead,
+    Action::AronMintJwt,
+    Action::PisanManage,
+    Action::InspectRead,
+    Action::InspectCapture,
+    Action::InspectExportUnsanitized,
+    Action::PisasuRead,
+    Action::PisasuUpdate,
+    Action::StorageManage,
+];
+
 fuzz_target!(|data: &[u8]| {
-    if let Ok(raw) = std::str::from_utf8(data)
-        && let Ok(spiffe) = SpiffeId::parse(raw)
-    {
-        let role = spiffe
-            .role_from_path()
-            .map_or_else(Vec::new, |r| vec![r.to_owned()]);
-        let ttl = i64::from(data.first().copied().unwrap_or(0)) * 8;
-        let _ = DEFAULT_EVALUATOR.authorize(
-            &spiffe,
-            &role,
-            Action::CotisDebug,
-            &TargetResource::workload_cotis("fuzz-cotis"),
-            RequestContext { ttl_seconds: ttl },
-        );
-        let _ = DEFAULT_EVALUATOR.authorize(
-            &spiffe,
-            &role,
-            Action::NodeRead,
-            &TargetResource::node("fuzz-node"),
-            RequestContext::default(),
-        );
+    if data.len() < 6 {
+        return;
+    }
+
+    let action = ACTIONS[usize::from(data[0]) % ACTIONS.len()];
+    let target_is_node = (data[1] & 0x01) != 0;
+    let is_system_cotis = (data[2] & 0x01) != 0;
+    let is_host_root = (data[2] & 0x02) != 0;
+    let ttl = i64::from(i16::from_le_bytes([data[3], data[4]]));
+    let foreign_target_domain = (data[5] & 0x01) != 0;
+    let payload = &data[6..];
+
+    if let Ok(raw) = std::str::from_utf8(payload) {
+        if let Ok(spiffe) = SpiffeId::parse(raw) {
+            let round_trip = SpiffeId::parse(&spiffe.to_string()).expect("Display must re-parse");
+            assert_eq!(round_trip, spiffe);
+
+            let serialized = serde_json::to_string(&spiffe).expect("SpiffeId must serialize");
+            let deserialized: SpiffeId =
+                serde_json::from_str(&serialized).expect("serialized SpiffeId must deserialize");
+            assert_eq!(deserialized, spiffe);
+
+            let roles = spiffe
+                .role_from_path()
+                .map_or_else(Vec::new, |r| vec![r.to_owned()]);
+            let target_domain = if foreign_target_domain {
+                "foreign.example"
+            } else {
+                spiffe.trust_domain()
+            };
+            let target = if target_is_node {
+                TargetResource::Node {
+                    id: "fuzz-node".to_owned(),
+                    trust_domain: target_domain.to_owned(),
+                    is_host_root,
+                }
+            } else {
+                TargetResource::Cotis {
+                    id: "fuzz-cotis".to_owned(),
+                    trust_domain: target_domain.to_owned(),
+                    is_system_cotis,
+                    is_host_root,
+                }
+            };
+
+            let eval_res = DEFAULT_EVALUATOR.authorize(
+                &spiffe,
+                &roles,
+                action,
+                &target,
+                RequestContext::with_ttl(ttl),
+            );
+            if action == Action::CotisDebug && target_is_node {
+                assert!(
+                    !matches!(eval_res, Ok(ref d) if d.allowed),
+                    "CotisDebug must never be allowed against Node targets"
+                );
+            }
+            if let Ok(decision) = eval_res
+                && decision.allowed
+            {
+                assert_eq!(
+                    spiffe.trust_domain(),
+                    target.trust_domain(),
+                    "cross-trust-domain access must be denied"
+                );
+                if action == Action::CotisDebug {
+                    assert!(!target_is_node);
+                    assert!(!is_system_cotis);
+                    assert!(!is_host_root);
+                    assert!((1..=900).contains(&ttl));
+                }
+                if action == Action::CotisManage {
+                    assert!(!is_system_cotis);
+                    assert!(!is_host_root);
+                }
+                if roles.as_slice() == ["auditor"] {
+                    assert!(!matches!(
+                        action,
+                        Action::InspectCapture | Action::InspectExportUnsanitized
+                    ));
+                }
+            }
+        }
+
+        if let Ok(from_json) = serde_json::from_str::<SpiffeId>(raw) {
+            let re_parsed = SpiffeId::parse(&from_json.to_string())
+                .expect("deserialized SpiffeId must pass SpiffeId::parse");
+            assert_eq!(re_parsed, from_json);
+        }
     }
 });

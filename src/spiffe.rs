@@ -4,7 +4,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de};
 use thiserror::Error;
 
 const SPIFFE_SCHEME: &str = "spiffe://";
@@ -35,13 +35,23 @@ pub enum SpiffeError {
 }
 
 /// Validated SPIFFE ID (`spiffe://<trust-domain>/<path>`).
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub struct SpiffeId {
     trust_domain: String,
     path: String,
 }
 
 impl SpiffeId {
+    fn from_parts(trust_domain: String, path: String) -> Result<Self, SpiffeError> {
+        if !path.is_empty() && !path.starts_with('/') {
+            return Err(SpiffeError::InvalidPath(path));
+        }
+        if trust_domain.contains('/') {
+            return Err(SpiffeError::InvalidTrustDomain(trust_domain));
+        }
+        Self::parse(&format!("{SPIFFE_SCHEME}{trust_domain}{path}"))
+    }
+
     /// Parses and validates a SPIFFE ID string.
     pub fn parse(raw: &str) -> Result<Self, SpiffeError> {
         if raw.len() > MAX_SPIFFE_URI_LEN {
@@ -85,17 +95,12 @@ impl SpiffeId {
         &self.path
     }
 
-    /// Extracts an IbitusOS RBAC role from `/role/<role_name>/...` paths if present.
+    /// Extracts an IbitusOS RBAC role from `/role/<role_name>/<subject>` paths if present.
     #[must_use]
     pub fn role_from_path(&self) -> Option<&str> {
-        let mut segments = self.path.strip_prefix('/')?.split('/');
-        if segments.next()? == "role" {
-            let role = segments.next()?;
-            if !role.is_empty() {
-                return Some(role);
-            }
-        }
-        None
+        let rest = self.path.strip_prefix("/role/")?;
+        let (role, _subject) = rest.split_once('/')?;
+        Some(role)
     }
 
     /// Converts into the Protobuf `ibitus.v0.SpiffeId` representation.
@@ -122,8 +127,90 @@ impl FromStr for SpiffeId {
     }
 }
 
+impl<'de> Deserialize<'de> for SpiffeId {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        if deserializer.is_human_readable() {
+            deserializer.deserialize_any(SpiffeIdVisitor)
+        } else {
+            deserializer.deserialize_struct("SpiffeId", &["trust_domain", "path"], SpiffeIdVisitor)
+        }
+    }
+}
+
+struct SpiffeIdVisitor;
+
+impl<'de> de::Visitor<'de> for SpiffeIdVisitor {
+    type Value = SpiffeId;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a valid SPIFFE URI string or SpiffeId struct")
+    }
+
+    fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
+    where
+        E: de::Error,
+    {
+        SpiffeId::parse(value).map_err(de::Error::custom)
+    }
+
+    fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+    where
+        A: de::SeqAccess<'de>,
+    {
+        let trust_domain = seq
+            .next_element::<String>()?
+            .ok_or_else(|| de::Error::invalid_length(0, &self))?;
+        let path = seq
+            .next_element::<String>()?
+            .ok_or_else(|| de::Error::invalid_length(1, &self))?;
+        if seq.next_element::<de::IgnoredAny>()?.is_some() {
+            return Err(de::Error::invalid_length(3, &self));
+        }
+        SpiffeId::from_parts(trust_domain, path).map_err(de::Error::custom)
+    }
+
+    fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+    where
+        A: de::MapAccess<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(field_identifier, rename_all = "snake_case")]
+        enum Field {
+            TrustDomain,
+            Path,
+        }
+
+        let mut trust_domain: Option<String> = None;
+        let mut path: Option<String> = None;
+
+        while let Some(key) = map.next_key::<Field>()? {
+            match key {
+                Field::TrustDomain => {
+                    if trust_domain.is_some() {
+                        return Err(de::Error::duplicate_field("trust_domain"));
+                    }
+                    trust_domain = Some(map.next_value()?);
+                }
+                Field::Path => {
+                    if path.is_some() {
+                        return Err(de::Error::duplicate_field("path"));
+                    }
+                    path = Some(map.next_value()?);
+                }
+            }
+        }
+
+        let trust_domain = trust_domain.ok_or_else(|| de::Error::missing_field("trust_domain"))?;
+        let path = path.ok_or_else(|| de::Error::missing_field("path"))?;
+        SpiffeId::from_parts(trust_domain, path).map_err(de::Error::custom)
+    }
+}
+
 fn validate_trust_domain(domain: &str) -> Result<(), SpiffeError> {
-    if domain.is_empty() || domain.len() > MAX_TRUST_DOMAIN_LEN {
+    if domain.is_empty() || domain.len() > MAX_TRUST_DOMAIN_LEN || domain == "." || domain == ".." {
         return Err(SpiffeError::InvalidTrustDomain(domain.to_owned()));
     }
     if !domain
@@ -142,7 +229,8 @@ fn validate_path(path: &str) -> Result<(), SpiffeError> {
     if path.ends_with('/') {
         return Err(SpiffeError::InvalidPath(path.to_owned()));
     }
-    for segment in path[1..].split('/') {
+    let segments: Vec<&str> = path[1..].split('/').collect();
+    for &segment in &segments {
         if segment.is_empty() || segment == "." || segment == ".." {
             return Err(SpiffeError::InvalidPath(path.to_owned()));
         }
@@ -152,6 +240,12 @@ fn validate_path(path: &str) -> Result<(), SpiffeError> {
         {
             return Err(SpiffeError::InvalidPath(path.to_owned()));
         }
+    }
+    if matches!(
+        segments.as_slice(),
+        ["role"] | ["role", _] | ["workload"] | ["system"] | ["node"]
+    ) {
+        return Err(SpiffeError::InvalidPath(path.to_owned()));
     }
     Ok(())
 }
@@ -244,5 +338,153 @@ mod tests {
         ));
         let over_uri = format!("spiffe://a.b/{}", "x".repeat(2050));
         assert_eq!(SpiffeId::parse(&over_uri), Err(SpiffeError::TooLong));
+
+        // Reject dot trust domains, control/whitespace chars, and empty subjects.
+        for bad_domain in [
+            "spiffe://.",
+            "spiffe://..",
+            "spiffe://a b/ok",
+            "spiffe://a\t/ok",
+        ] {
+            assert!(
+                matches!(
+                    SpiffeId::parse(bad_domain),
+                    Err(SpiffeError::InvalidTrustDomain(_))
+                ),
+                "expected InvalidTrustDomain for {bad_domain:?}"
+            );
+        }
+        for bad_path in [
+            "spiffe://ibitus.internal/role",
+            "spiffe://ibitus.internal/role/operator",
+            "spiffe://ibitus.internal/workload",
+            "spiffe://ibitus.internal/system",
+            "spiffe://ibitus.internal/node",
+            "spiffe://ibitus.internal/role/operator/alice\n",
+            "spiffe://ibitus.internal/workload/a b",
+            "spiffe://ibitus.internal/workload/a\0",
+        ] {
+            assert!(
+                matches!(SpiffeId::parse(bad_path), Err(SpiffeError::InvalidPath(_))),
+                "expected InvalidPath for {bad_path:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn serde_roundtrips_and_rejects_malformed_payloads() {
+        let valid = SpiffeId::parse("spiffe://ibitus.internal/role/operator/alice").unwrap();
+        let json = serde_json::to_string(&valid).expect("serializes");
+        let from_struct: SpiffeId = serde_json::from_str(&json).expect("deserializes struct");
+        assert_eq!(from_struct, valid);
+
+        let from_str: SpiffeId =
+            serde_json::from_str(r#""spiffe://ibitus.internal/role/operator/alice""#)
+                .expect("deserializes URI string");
+        assert_eq!(from_str, valid);
+
+        let from_seq: SpiffeId =
+            serde_json::from_str(r#"["ibitus.internal","/role/operator/alice"]"#)
+                .expect("deserializes seq");
+        assert_eq!(from_seq, valid);
+
+        let bare_from_struct: SpiffeId =
+            serde_json::from_str(r#"{"trust_domain":"ibitus.internal","path":""}"#)
+                .expect("bare empty path struct deserializes");
+        assert_eq!(bare_from_struct.path(), "");
+
+        for bad_payload in [
+            r#"{"trust_domain":"ibitus.internal","path":"no-leading-slash"}"#,
+            r#"{"trust_domain":"a/b","path":""}"#,
+            r#"{"trust_domain":"UPPER","path":"/ok"}"#,
+            r#"{"trust_domain":"ibitus.internal","path":"/../etc/passwd"}"#,
+            r#"{"trust_domain":"ibitus.internal","path":"/role"}"#,
+            r#"{"trust_domain":"ibitus.internal","path":"/role/operator"}"#,
+            r#"{"trust_domain":"ibitus.internal","path":"/workload"}"#,
+            r#"{"trust_domain":"ibitus.internal","path":"/system"}"#,
+            r#"{"trust_domain":"ibitus.internal","path":"/node"}"#,
+            r#"{"trust_domain":"ibitus.internal","path":"/ok","extra":1}"#,
+            r#"{"trust_domain":"ibitus.internal","trust_domain":"ibitus.internal","path":"/ok"}"#,
+            r#"{"trust_domain":"ibitus.internal","path":"/ok","path":"/ok"}"#,
+            r#"{"trust_domain":"ibitus.internal"}"#,
+            r#"{"path":"/ok"}"#,
+            r#"["ibitus.internal"]"#,
+            r#"["ibitus.internal","/ok","extra"]"#,
+            r#""spiffe://ibitus.internal/role/operator\n""#,
+            r#""spiffe://ibitus.internal/workload/a b""#,
+        ] {
+            assert!(
+                serde_json::from_str::<SpiffeId>(bad_payload).is_err(),
+                "expected deserialization failure for {bad_payload}"
+            );
+        }
+
+        let type_err = serde_json::from_str::<SpiffeId>("123")
+            .expect_err("integer is not a SpiffeId")
+            .to_string();
+        assert!(
+            type_err.contains("SPIFFE"),
+            "unexpected expecting error message: {type_err}"
+        );
+
+        // Exercise non-human-readable (`deserialize_struct`) branch directly.
+        struct NonHumanPairDe<'a>(&'a str, &'a str);
+        struct PairSeq<'a>(Option<&'a str>, Option<&'a str>);
+
+        impl<'de> de::SeqAccess<'de> for PairSeq<'_> {
+            type Error = serde::de::value::Error;
+
+            fn next_element_seed<T>(&mut self, seed: T) -> Result<Option<T::Value>, Self::Error>
+            where
+                T: de::DeserializeSeed<'de>,
+            {
+                let next = self.0.take().or_else(|| self.1.take());
+                match next {
+                    Some(v) => seed
+                        .deserialize(de::value::StrDeserializer::<Self::Error>::new(v))
+                        .map(Some),
+                    None => Ok(None),
+                }
+            }
+        }
+
+        impl<'de> Deserializer<'de> for NonHumanPairDe<'_> {
+            type Error = serde::de::value::Error;
+
+            fn is_human_readable(&self) -> bool {
+                false
+            }
+
+            fn deserialize_any<V>(self, _visitor: V) -> Result<V::Value, Self::Error>
+            where
+                V: de::Visitor<'de>,
+            {
+                Err(de::Error::custom("must use deserialize_struct"))
+            }
+
+            fn deserialize_struct<V>(
+                self,
+                _name: &'static str,
+                _fields: &'static [&'static str],
+                visitor: V,
+            ) -> Result<V::Value, Self::Error>
+            where
+                V: de::Visitor<'de>,
+            {
+                visitor.visit_seq(PairSeq(Some(self.0), Some(self.1)))
+            }
+
+            serde::forward_to_deserialize_any! {
+                bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+                bytes byte_buf option unit unit_struct newtype_struct seq tuple
+                tuple_struct map enum identifier ignored_any
+            }
+        }
+
+        let binary_ok =
+            SpiffeId::deserialize(NonHumanPairDe("ibitus.internal", "/role/operator/alice"))
+                .expect("binary struct deserializes");
+        assert_eq!(binary_ok, valid);
+        assert!(SpiffeId::deserialize(NonHumanPairDe("ibitus.internal", "no-slash")).is_err());
     }
 }

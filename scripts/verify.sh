@@ -66,6 +66,7 @@ for cur_root, dirs, files in os.walk(root):
         rel = os.path.relpath(fp, root).replace("\\", "/")
         is_target = (
             fn.endswith(".rs")
+            or fn.endswith((".proto", ".cedar", ".cedarschema", ".wit"))
             or fn == "Cargo.toml"
             or rel == ".sumex/pipeline.ts"
             or (fn.endswith(".sh") and rel.startswith(("scripts/", "image/", "toolchain/")))
@@ -115,14 +116,29 @@ echo "==> [${REPO_ID}] Step 3/5: Multi-agent harness parity"
 echo "==> [${REPO_ID}] Step 4/5: Repository-specific build, lint, and test gates"
 if [[ -f Cargo.toml ]]; then
   cargo fmt --all -- --check
-  cargo clippy --workspace --all-targets -- -D warnings
+  if [[ "$REPO_ID" == "quatiara" ]]; then
+    cargo check --no-default-features --locked
+    cargo check --no-default-features --features grpc-transport --locked
+    cargo clippy --workspace --all-targets --all-features -- -D warnings
+  else
+    cargo clippy --workspace --all-targets -- -D warnings
+  fi
   if [[ -f fuzz/Cargo.toml ]]; then
     cargo clippy --manifest-path fuzz/Cargo.toml --bins -- -D warnings
   fi
-  cargo test --workspace --locked
-  RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
+  if [[ "$REPO_ID" == "quatiara" ]]; then
+    cargo test --no-default-features --locked
+    cargo test --workspace --all-features --locked
+    RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps
+  else
+    cargo test --workspace --locked
+    RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
+  fi
   if cargo deny --version >/dev/null 2>&1; then
     cargo deny check
+    if [[ -f fuzz/Cargo.toml ]]; then
+      cargo deny --manifest-path fuzz/Cargo.toml check
+    fi
   elif [[ "$STRICT" -eq 1 ]]; then
     echo "ERROR: cargo-deny not found on PATH (--strict)" >&2
     exit 1
