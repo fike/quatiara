@@ -14,6 +14,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 quatiara = { path = ".." }
+serde_json = "1.0"
 
 [[bin]]
 name = "fuzz_spiffe_and_policy"

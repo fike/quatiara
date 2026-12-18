@@ -1353,6 +1353,7 @@ version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
  "quatiara",
+ "serde_json",
 ]
 
 [[package]]

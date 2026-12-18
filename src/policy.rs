@@ -52,8 +52,12 @@ pub enum Action {
     AronMintJwt,
     /// Configure interfaces, WireGuard peers, and inspect mesh stats via `pisand`.
     PisanManage,
-    /// Query `maiand` telemetry, LSM streams, captures, and support bundles.
+    /// Query `maiand` bounded telemetry, logs, LSM events, and sanitized support bundles.
     InspectRead,
+    /// Capture live eBPF/network packets via `maiand` (`StartPacketCapture`).
+    InspectCapture,
+    /// Export unsanitized support bundles containing unredacted host artifacts.
+    InspectExportUnsanitized,
     /// Read A/B slot metadata and saga state from `pisasud`.
     PisasuRead,
     /// Stage, commit, rollback, or confirm boot health on A/B slots via `pisasud`.
@@ -74,6 +78,8 @@ impl Action {
             Self::AronMintJwt => "AronMintJwt",
             Self::PisanManage => "PisanManage",
             Self::InspectRead => "InspectRead",
+            Self::InspectCapture => "InspectCapture",
+            Self::InspectExportUnsanitized => "InspectExportUnsanitized",
             Self::PisasuRead => "PisasuRead",
             Self::PisasuUpdate => "PisasuUpdate",
             Self::StorageManage => "StorageManage",
@@ -88,6 +94,8 @@ pub enum TargetResource {
     Node {
         /// Node identifier.
         id: String,
+        /// Configured SPIFFE trust domain of the sovereign node.
+        trust_domain: String,
         /// Whether this resource represents the host root namespace.
         is_host_root: bool,
     },
@@ -95,6 +103,8 @@ pub enum TargetResource {
     Cotis {
         /// Cotis identifier.
         id: String,
+        /// Configured SPIFFE trust domain owning this Cotis.
+        trust_domain: String,
         /// True for any of the six System Cotes (`oquenad`, `arond`, `ocad`, `pisand`, `maiand`, `pisasud`).
         is_system_cotis: bool,
         /// True if targeting the host root namespace.
@@ -105,18 +115,20 @@ pub enum TargetResource {
 impl TargetResource {
     /// Constructs a normal non-root node target.
     #[must_use]
-    pub fn node(id: impl Into<String>) -> Self {
+    pub fn node(id: impl Into<String>, trust_domain: impl Into<String>) -> Self {
         Self::Node {
             id: id.into(),
+            trust_domain: trust_domain.into(),
             is_host_root: false,
         }
     }
 
     /// Constructs a workload Cotis target (`is_system_cotis = false`, `is_host_root = false`).
     #[must_use]
-    pub fn workload_cotis(id: impl Into<String>) -> Self {
+    pub fn workload_cotis(id: impl Into<String>, trust_domain: impl Into<String>) -> Self {
         Self::Cotis {
             id: id.into(),
+            trust_domain: trust_domain.into(),
             is_system_cotis: false,
             is_host_root: false,
         }
@@ -124,11 +136,20 @@ impl TargetResource {
 
     /// Constructs a System Cotis target (`is_system_cotis = true`).
     #[must_use]
-    pub fn system_cotis(id: impl Into<String>) -> Self {
+    pub fn system_cotis(id: impl Into<String>, trust_domain: impl Into<String>) -> Self {
         Self::Cotis {
             id: id.into(),
+            trust_domain: trust_domain.into(),
             is_system_cotis: true,
             is_host_root: false,
+        }
+    }
+
+    /// Returns the target resource's SPIFFE trust domain.
+    #[must_use]
+    pub fn trust_domain(&self) -> &str {
+        match self {
+            Self::Node { trust_domain, .. } | Self::Cotis { trust_domain, .. } => trust_domain,
         }
     }
 }
@@ -140,9 +161,17 @@ pub struct RequestContext {
     pub ttl_seconds: i64,
 }
 
-impl Default for RequestContext {
-    fn default() -> Self {
-        Self { ttl_seconds: 300 }
+impl RequestContext {
+    /// Fail-closed empty context (`ttl_seconds = 0`, rejected by `CotisDebug` TTL rules).
+    #[must_use]
+    pub const fn none() -> Self {
+        Self { ttl_seconds: 0 }
+    }
+
+    /// Context carrying an explicit TTL in seconds for `CotisDebug` requests.
+    #[must_use]
+    pub const fn with_ttl(ttl_seconds: i64) -> Self {
+        Self { ttl_seconds }
     }
 }
 
@@ -160,6 +189,7 @@ pub struct AuthDecision {
 pub struct PolicyEvaluator {
     schema: Schema,
     policies: PolicySet,
+    expected_trust_domain: Option<String>,
 }
 
 impl PolicyEvaluator {
@@ -186,7 +216,29 @@ impl PolicyEvaluator {
             return Err(PolicyError::Validation(errs));
         }
 
-        Ok(Self { schema, policies })
+        Ok(Self {
+            schema,
+            policies,
+            expected_trust_domain: None,
+        })
+    }
+
+    /// Pins this evaluator to a specific sovereign node SPIFFE trust domain, rejecting both
+    /// principals and target resources outside `trust_domain`.
+    pub fn with_expected_trust_domain(
+        mut self,
+        trust_domain: impl Into<String>,
+    ) -> Result<Self, PolicyError> {
+        let trust_domain = trust_domain.into();
+        if trust_domain.contains('/') {
+            return Err(PolicyError::Validation(format!(
+                "invalid trust domain '{trust_domain}': unexpected path"
+            )));
+        }
+        SpiffeId::parse(&format!("spiffe://{trust_domain}"))
+            .map_err(|e| PolicyError::Validation(e.to_string()))?;
+        self.expected_trust_domain = Some(trust_domain);
+        Ok(self)
     }
 
     /// Evaluates whether `principal` holding `roles` may perform `action` on `target`.
@@ -198,6 +250,20 @@ impl PolicyEvaluator {
         target: &TargetResource,
         ctx: RequestContext,
     ) -> Result<AuthDecision, PolicyError> {
+        if target.trust_domain().is_empty() {
+            return Ok(AuthDecision {
+                allowed: false,
+                reasons: vec!["target resource trust_domain is empty".to_owned()],
+            });
+        }
+        if let Some(expected) = &self.expected_trust_domain
+            && (principal.trust_domain() != expected || target.trust_domain() != expected)
+        {
+            return Ok(AuthDecision {
+                allowed: false,
+                reasons: vec![format!("trust domain mismatch against '{expected}'")],
+            });
+        }
         let principal_type = EntityTypeName::from_str("Ibitus::Principal")
             .map_err(|e| PolicyError::Evaluation(e.to_string()))?;
         let principal_uid =
@@ -255,10 +321,11 @@ impl PolicyEvaluator {
         let authorizer = Authorizer::new();
         let response = authorizer.is_authorized(&request, &self.policies, &entities);
         let diagnostics = response.diagnostics();
-        let mut reasons: Vec<String> = diagnostics.reason().map(ToString::to_string).collect();
-        for err in diagnostics.errors() {
-            reasons.push(err.to_string());
+        let errors: Vec<String> = diagnostics.errors().map(ToString::to_string).collect();
+        if !errors.is_empty() {
+            return Err(PolicyError::Evaluation(errors.join("; ")));
         }
+        let reasons: Vec<String> = diagnostics.reason().map(ToString::to_string).collect();
 
         Ok(AuthDecision {
             allowed: response.decision() == Decision::Allow,
@@ -268,17 +335,27 @@ impl PolicyEvaluator {
 }
 
 fn build_resource_entity(target: &TargetResource) -> Result<(EntityUid, Entity), PolicyError> {
-    let (type_name, id, is_system_cotis, is_host_root) = match target {
-        TargetResource::Node { id, is_host_root } => {
-            ("Ibitus::Node", id.as_str(), false, *is_host_root)
-        }
+    let (type_name, id, trust_domain, is_system_cotis, is_host_root) = match target {
+        TargetResource::Node {
+            id,
+            trust_domain,
+            is_host_root,
+        } => (
+            "Ibitus::Node",
+            id.as_str(),
+            trust_domain.as_str(),
+            false,
+            *is_host_root,
+        ),
         TargetResource::Cotis {
             id,
+            trust_domain,
             is_system_cotis,
             is_host_root,
         } => (
             "Ibitus::Cotis",
             id.as_str(),
+            trust_domain.as_str(),
             *is_system_cotis,
             *is_host_root,
         ),
@@ -289,6 +366,10 @@ fn build_resource_entity(target: &TargetResource) -> Result<(EntityUid, Entity),
     let uid = EntityUid::from_type_name_and_id(entity_type, EntityId::new(id));
 
     let mut attrs = HashMap::new();
+    attrs.insert(
+        "trust_domain".to_owned(),
+        RestrictedExpression::new_string(trust_domain.to_owned()),
+    );
     attrs.insert(
         "is_system_cotis".to_owned(),
         RestrictedExpression::new_bool(is_system_cotis),
@@ -308,8 +389,10 @@ fn build_resource_entity(target: &TargetResource) -> Result<(EntityUid, Entity),
 mod tests {
     use super::*;
 
+    const TRUST_DOMAIN: &str = "ibitus.internal";
+
     fn principal(path: &str) -> SpiffeId {
-        SpiffeId::parse(&format!("spiffe://ibitus.internal{path}")).expect("valid spiffe")
+        SpiffeId::parse(&format!("spiffe://{TRUST_DOMAIN}{path}")).expect("valid spiffe")
     }
 
     #[test]
@@ -321,8 +404,8 @@ mod tests {
                 &unknown,
                 &[],
                 Action::NodeRead,
-                &TargetResource::node("node-01"),
-                RequestContext::default(),
+                &TargetResource::node("node-01", TRUST_DOMAIN),
+                RequestContext::none(),
             )
             .expect("evaluation succeeds");
         assert!(!decision.allowed);
@@ -331,8 +414,8 @@ mod tests {
     #[test]
     fn operator_auditor_and_updater_permissions_follow_least_privilege() {
         let eval = PolicyEvaluator::new_default().unwrap();
-        let node = TargetResource::node("node-01");
-        let workload = TargetResource::workload_cotis("cotis-app-01");
+        let node = TargetResource::node("node-01", TRUST_DOMAIN);
+        let workload = TargetResource::workload_cotis("cotis-app-01", TRUST_DOMAIN);
 
         let op = principal("/role/operator/alice");
         assert!(
@@ -341,7 +424,7 @@ mod tests {
                 &["operator".to_owned()],
                 Action::NodeAdmin,
                 &node,
-                RequestContext::default()
+                RequestContext::none()
             )
             .unwrap()
             .allowed
@@ -352,7 +435,29 @@ mod tests {
                 &["operator".to_owned()],
                 Action::CotisManage,
                 &workload,
-                RequestContext::default()
+                RequestContext::none()
+            )
+            .unwrap()
+            .allowed
+        );
+        assert!(
+            eval.authorize(
+                &op,
+                &["operator".to_owned()],
+                Action::InspectCapture,
+                &node,
+                RequestContext::none()
+            )
+            .unwrap()
+            .allowed
+        );
+        assert!(
+            eval.authorize(
+                &op,
+                &["operator".to_owned()],
+                Action::InspectExportUnsanitized,
+                &node,
+                RequestContext::none()
             )
             .unwrap()
             .allowed
@@ -365,7 +470,18 @@ mod tests {
                 &["auditor".to_owned()],
                 Action::NodeRead,
                 &node,
-                RequestContext::default()
+                RequestContext::none()
+            )
+            .unwrap()
+            .allowed
+        );
+        assert!(
+            eval.authorize(
+                &auditor,
+                &["auditor".to_owned()],
+                Action::InspectRead,
+                &node,
+                RequestContext::none()
             )
             .unwrap()
             .allowed
@@ -375,9 +491,33 @@ mod tests {
                 .authorize(
                     &auditor,
                     &["auditor".to_owned()],
+                    Action::InspectCapture,
+                    &node,
+                    RequestContext::none()
+                )
+                .unwrap()
+                .allowed
+        );
+        assert!(
+            !eval
+                .authorize(
+                    &auditor,
+                    &["auditor".to_owned()],
+                    Action::InspectExportUnsanitized,
+                    &node,
+                    RequestContext::none()
+                )
+                .unwrap()
+                .allowed
+        );
+        assert!(
+            !eval
+                .authorize(
+                    &auditor,
+                    &["auditor".to_owned()],
                     Action::NodeAdmin,
                     &node,
-                    RequestContext::default()
+                    RequestContext::none()
                 )
                 .unwrap()
                 .allowed
@@ -389,7 +529,7 @@ mod tests {
                     &["auditor".to_owned()],
                     Action::PisasuUpdate,
                     &node,
-                    RequestContext::default()
+                    RequestContext::none()
                 )
                 .unwrap()
                 .allowed
@@ -402,7 +542,7 @@ mod tests {
                 &["updater".to_owned()],
                 Action::PisasuUpdate,
                 &node,
-                RequestContext::default()
+                RequestContext::none()
             )
             .unwrap()
             .allowed
@@ -414,7 +554,7 @@ mod tests {
                     &["updater".to_owned()],
                     Action::NodeAdmin,
                     &node,
-                    RequestContext::default()
+                    RequestContext::none()
                 )
                 .unwrap()
                 .allowed
@@ -422,7 +562,7 @@ mod tests {
     }
 
     #[test]
-    fn debug_cotis_forbids_system_cotes_host_root_and_excessive_ttl() {
+    fn debug_cotis_and_cotis_manage_enforce_non_system_and_ttl_invariants() {
         let eval = PolicyEvaluator::new_default().unwrap();
         let debugger = principal("/role/debugger/oncall");
         let roles = vec!["debugger".to_owned()];
@@ -433,40 +573,47 @@ mod tests {
                 &debugger,
                 &roles,
                 Action::CotisDebug,
-                &TargetResource::workload_cotis("cotis-pg-01"),
-                RequestContext { ttl_seconds: 900 },
+                &TargetResource::workload_cotis("cotis-pg-01", TRUST_DOMAIN),
+                RequestContext::with_ttl(900),
             )
             .unwrap()
             .allowed
         );
 
-        // Forbidden for TTL > 900s or <= 0s.
+        // Allowed for debugger to read node/inspect bounded telemetry.
         assert!(
-            !eval
-                .authorize(
-                    &debugger,
-                    &roles,
-                    Action::CotisDebug,
-                    &TargetResource::workload_cotis("cotis-pg-01"),
-                    RequestContext { ttl_seconds: 901 },
-                )
-                .unwrap()
-                .allowed
-        );
-        assert!(
-            !eval
-                .authorize(
-                    &debugger,
-                    &roles,
-                    Action::CotisDebug,
-                    &TargetResource::workload_cotis("cotis-pg-01"),
-                    RequestContext { ttl_seconds: 0 },
-                )
-                .unwrap()
-                .allowed
+            eval.authorize(
+                &debugger,
+                &roles,
+                Action::InspectRead,
+                &TargetResource::node("node-01", TRUST_DOMAIN),
+                RequestContext::none(),
+            )
+            .unwrap()
+            .allowed
         );
 
-        // Forbidden for System Cotis (even by operator).
+        // Forbidden for TTL > 900s, <= 0s, or RequestContext::none().
+        for bad_ctx in [
+            RequestContext::with_ttl(901),
+            RequestContext::with_ttl(0),
+            RequestContext::none(),
+        ] {
+            assert!(
+                !eval
+                    .authorize(
+                        &debugger,
+                        &roles,
+                        Action::CotisDebug,
+                        &TargetResource::workload_cotis("cotis-pg-01", TRUST_DOMAIN),
+                        bad_ctx,
+                    )
+                    .unwrap()
+                    .allowed
+            );
+        }
+
+        // Forbidden for System Cotis (even by operator) on both CotisDebug and CotisManage.
         let op = principal("/role/operator/alice");
         assert!(
             !eval
@@ -474,29 +621,264 @@ mod tests {
                     &op,
                     &["operator".to_owned()],
                     Action::CotisDebug,
-                    &TargetResource::system_cotis("oquenad"),
-                    RequestContext { ttl_seconds: 60 },
+                    &TargetResource::system_cotis("oquenad", TRUST_DOMAIN),
+                    RequestContext::with_ttl(60),
+                )
+                .unwrap()
+                .allowed
+        );
+        assert!(
+            !eval
+                .authorize(
+                    &op,
+                    &["operator".to_owned()],
+                    Action::CotisManage,
+                    &TargetResource::system_cotis("oquenad", TRUST_DOMAIN),
+                    RequestContext::none(),
                 )
                 .unwrap()
                 .allowed
         );
 
-        // Forbidden for host root namespace.
+        // Forbidden for host root Cotis on both CotisDebug and CotisManage.
+        let host_root_cotis = TargetResource::Cotis {
+            id: "host".to_owned(),
+            trust_domain: TRUST_DOMAIN.to_owned(),
+            is_system_cotis: false,
+            is_host_root: true,
+        };
         assert!(
             !eval
                 .authorize(
                     &op,
                     &["operator".to_owned()],
                     Action::CotisDebug,
-                    &TargetResource::Node {
-                        id: "host".to_owned(),
-                        is_host_root: true,
-                    },
-                    RequestContext { ttl_seconds: 60 },
+                    &host_root_cotis,
+                    RequestContext::with_ttl(60),
                 )
                 .unwrap()
                 .allowed
         );
+        assert!(
+            !eval
+                .authorize(
+                    &op,
+                    &["operator".to_owned()],
+                    Action::CotisManage,
+                    &host_root_cotis,
+                    RequestContext::none(),
+                )
+                .unwrap()
+                .allowed
+        );
+
+        // CotisDebug targeting an Ibitus::Node fails schema request validation (never allowed).
+        assert!(matches!(
+            eval.authorize(
+                &op,
+                &["operator".to_owned()],
+                Action::CotisDebug,
+                &TargetResource::Node {
+                    id: "host".to_owned(),
+                    trust_domain: TRUST_DOMAIN.to_owned(),
+                    is_host_root: true,
+                },
+                RequestContext::with_ttl(60),
+            ),
+            Err(PolicyError::Evaluation(_))
+        ));
+    }
+
+    #[test]
+    fn enforces_trust_domain_isolation_and_expected_domain_pinning() {
+        let eval = PolicyEvaluator::new_default().unwrap();
+        let foreign_op =
+            SpiffeId::parse("spiffe://evil-tenant.attacker/role/operator/mallory").unwrap();
+        let node = TargetResource::node("node-01", TRUST_DOMAIN);
+        let workload = TargetResource::workload_cotis("cotis-app-01", TRUST_DOMAIN);
+
+        for (action, target) in [
+            (Action::NodeRead, &node),
+            (Action::NodeAdmin, &node),
+            (Action::AronRead, &node),
+            (Action::AronMintJwt, &node),
+            (Action::PisanManage, &node),
+            (Action::InspectRead, &node),
+            (Action::InspectCapture, &node),
+            (Action::InspectExportUnsanitized, &node),
+            (Action::PisasuRead, &node),
+            (Action::PisasuUpdate, &node),
+            (Action::StorageManage, &node),
+            (Action::CotisManage, &workload),
+        ] {
+            assert!(
+                !eval
+                    .authorize(
+                        &foreign_op,
+                        &["operator".to_owned()],
+                        action,
+                        target,
+                        RequestContext::none(),
+                    )
+                    .unwrap()
+                    .allowed,
+                "foreign trust domain operator must be denied for {action:?}"
+            );
+        }
+        assert!(
+            !eval
+                .authorize(
+                    &foreign_op,
+                    &["operator".to_owned()],
+                    Action::CotisDebug,
+                    &workload,
+                    RequestContext::with_ttl(60),
+                )
+                .unwrap()
+                .allowed
+        );
+
+        // Pinning expected trust domain rejects matching foreign domain too, as well as single mismatches.
+        let pinned = PolicyEvaluator::new_default()
+            .unwrap()
+            .with_expected_trust_domain(TRUST_DOMAIN)
+            .unwrap();
+        let local_op = principal("/role/operator/alice");
+        let foreign_node = TargetResource::node("node-01", "evil-tenant.attacker");
+        assert!(
+            pinned
+                .authorize(
+                    &local_op,
+                    &["operator".to_owned()],
+                    Action::NodeAdmin,
+                    &node,
+                    RequestContext::none(),
+                )
+                .unwrap()
+                .allowed
+        );
+        assert!(
+            !pinned
+                .authorize(
+                    &foreign_op,
+                    &["operator".to_owned()],
+                    Action::NodeAdmin,
+                    &foreign_node,
+                    RequestContext::none(),
+                )
+                .unwrap()
+                .allowed
+        );
+        assert!(
+            !pinned
+                .authorize(
+                    &foreign_op,
+                    &["operator".to_owned()],
+                    Action::NodeAdmin,
+                    &node,
+                    RequestContext::none(),
+                )
+                .unwrap()
+                .allowed
+        );
+        assert!(
+            !pinned
+                .authorize(
+                    &local_op,
+                    &["operator".to_owned()],
+                    Action::NodeAdmin,
+                    &foreign_node,
+                    RequestContext::none(),
+                )
+                .unwrap()
+                .allowed
+        );
+
+        // Pinning expected trust domain must still block single-side mismatches even under a permissive policy.
+        let pinned_permissive = PolicyEvaluator::from_sources(
+            DEFAULT_SCHEMA_SRC,
+            "permit(principal, action, resource);",
+        )
+        .unwrap()
+        .with_expected_trust_domain(TRUST_DOMAIN)
+        .unwrap();
+        assert!(
+            !pinned_permissive
+                .authorize(
+                    &foreign_op,
+                    &["operator".to_owned()],
+                    Action::NodeAdmin,
+                    &node,
+                    RequestContext::none(),
+                )
+                .unwrap()
+                .allowed
+        );
+        assert!(
+            !pinned_permissive
+                .authorize(
+                    &local_op,
+                    &["operator".to_owned()],
+                    Action::NodeAdmin,
+                    &foreign_node,
+                    RequestContext::none(),
+                )
+                .unwrap()
+                .allowed
+        );
+
+        // Empty resource trust_domain fails closed even under permissive custom policy.
+        let permissive = PolicyEvaluator::from_sources(
+            DEFAULT_SCHEMA_SRC,
+            "permit(principal, action, resource);",
+        )
+        .unwrap();
+        assert!(
+            !permissive
+                .authorize(
+                    &local_op,
+                    &[],
+                    Action::NodeRead,
+                    &TargetResource::node("node-01", ""),
+                    RequestContext::none(),
+                )
+                .unwrap()
+                .allowed
+        );
+
+        // Invalid pinned trust domains fail validation.
+        for bad_td in ["", "UPPER.CASE", "ibitus.internal/path"] {
+            assert!(matches!(
+                PolicyEvaluator::new_default()
+                    .unwrap()
+                    .with_expected_trust_domain(bad_td),
+                Err(PolicyError::Validation(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn cedar_runtime_diagnostic_errors_fail_closed() {
+        let overflow_policy = r#"
+permit (
+    principal,
+    action == Ibitus::Action::"NodeRead",
+    resource is Ibitus::Node
+) when {
+    context.ttl_seconds + 9223372036854775807 > 0
+};
+"#;
+        let eval = PolicyEvaluator::from_sources(DEFAULT_SCHEMA_SRC, overflow_policy)
+            .expect("overflow expression compiles and validates strictly");
+        let op = principal("/role/operator/alice");
+        let err = eval.authorize(
+            &op,
+            &["operator".to_owned()],
+            Action::NodeRead,
+            &TargetResource::node("node-01", TRUST_DOMAIN),
+            RequestContext::with_ttl(1),
+        );
+        assert!(matches!(err, Err(PolicyError::Evaluation(_))));
     }
 
     #[test]

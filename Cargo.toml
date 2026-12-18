@@ -13,13 +13,42 @@ description = "Formal gRPC/Protobuf, WASI 0.3 WIT, SPIFFE, and Cedar default-den
 keywords = ["ibitusos", "grpc", "spiffe", "cedar", "wasi"]
 categories = ["api-bindings", "os", "authentication"]
 
+[features]
+default = ["policy", "grpc-transport"]
+policy = ["dep:cedar-policy"]
+grpc-transport = ["tonic/router", "tonic/transport"]
+client-transport = [
+    "grpc-transport",
+    "dep:hyper-util",
+    "dep:rustls",
+    "dep:rustls-pki-types",
+    "dep:tokio",
+    "dep:tokio-rustls",
+    "dep:tower",
+    "dep:x509-parser",
+    "dep:zeroize",
+]
+
 [dependencies]
-cedar-policy = "4.15"
+cedar-policy = { version = "4.15", optional = true }
+hyper-util = { version = "0.1", features = ["tokio"], optional = true }
 prost = "0.14"
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "logging", "prefer-post-quantum", "std"], optional = true }
+rustls-pki-types = { version = "1.16", optional = true }
 serde = { version = "1.0", features = ["derive"] }
 thiserror = "2.0"
-tonic = { version = "0.14", default-features = false, features = ["codegen", "router", "transport"] }
+tokio = { version = "1.45", features = ["macros", "net", "rt", "time"], optional = true }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "logging"], optional = true }
+tonic = { version = "0.14", default-features = false, features = ["codegen"] }
 tonic-prost = "0.14"
+tower = { version = "0.5", optional = true }
+x509-parser = { version = "0.18", optional = true }
+zeroize = { version = "1.9", features = ["zeroize_derive"], optional = true }
+
+[dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto", "pem"] }
+serde_json = "1.0"
+tokio-stream = { version = "0.1", features = ["net"] }
 
 [build-dependencies]
 tonic-prost-build = "0.14"

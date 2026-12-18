@@ -7,8 +7,15 @@ interface identity {
   /// Returns this Cotis's SPIFFE ID (never exposes X.509 private key material).
   self-spiffe-id: func() -> string;
 
+  /// Short-lived audience-scoped JWT-SVID aligned with `ibitus.v0.MintJwtSvidResponse`.
+  record jwt-svid {
+    token: string,
+    spiffe-id: string,
+    expires-unix-ms: u64,
+  }
+
   /// Requests an audience-scoped short-lived JWT-SVID mediated by arond.
-  mint-jwt-svid: func(audience: list<string>) -> result<string, string>;
+  mint-jwt-svid: func(audience: list<string>) -> result<jwt-svid, string>;
 }
 
 interface telemetry {
