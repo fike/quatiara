@@ -13,7 +13,7 @@ const MAX_SPIFFE_URI_LEN: usize = 2048;
 
 /// Reserved System Cotis names that must never be treated as workload Cotes.
 pub const SYSTEM_COTIS_NAMES: &[&str] = &[
-    "ipisd", "arond", "oquenad", "ocad", "pisand", "maiand", "pisasud",
+    "ipisd", "arond", "oquenad", "ocad", "pisand", "maiand", "pisasud", "ntpd-rs",
 ];
 
 /// Reserved Cotis identifiers and role/control-plane namespaces blocked from workload use and JWT minting.
@@ -607,7 +607,7 @@ mod tests {
         assert!(SpiffeId::from_parts("ibitus.internal".to_owned(), String::new()).is_ok());
 
         for name in [
-            "ipisd", "arond", "oquenad", "ocad", "pisand", "maiand", "pisasud",
+            "ipisd", "arond", "oquenad", "ocad", "pisand", "maiand", "pisasud", "ntpd-rs",
         ] {
             assert!(SYSTEM_COTIS_NAMES.contains(&name), "missing {name}");
             assert!(RESERVED_COTIS_NAMES.contains(&name), "missing {name}");

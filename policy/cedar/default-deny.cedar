@@ -9,6 +9,10 @@ permit (
     action in [
         Ibitus::Action::"NodeRead",
         Ibitus::Action::"NodeAdmin",
+        Ibitus::Action::"NodeConfigApply",
+        Ibitus::Action::"PolicyBundleInstall",
+        Ibitus::Action::"BreakGlassOverride",
+        Ibitus::Action::"HardwareRead",
         Ibitus::Action::"AronRead",
         Ibitus::Action::"PisanRead",
         Ibitus::Action::"PisanManage",
@@ -48,6 +52,7 @@ permit (
     principal,
     action in [
         Ibitus::Action::"NodeRead",
+        Ibitus::Action::"HardwareRead",
         Ibitus::Action::"AronRead",
         Ibitus::Action::"PisanRead",
         Ibitus::Action::"InspectRead",
@@ -87,6 +92,7 @@ permit (
     principal,
     action in [
         Ibitus::Action::"NodeRead",
+        Ibitus::Action::"HardwareRead",
         Ibitus::Action::"InspectRead",
         Ibitus::Action::"CotisRead"
     ],

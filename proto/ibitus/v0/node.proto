@@ -12,6 +12,10 @@ service NodeService {
   rpc ListSystemCotes(ListSystemCotesRequest) returns (ListSystemCotesResponse);
   rpc Reboot(RebootRequest) returns (RebootResponse);
   rpc Shutdown(ShutdownRequest) returns (ShutdownResponse);
+  rpc GetDay0SeedStatus(GetDay0SeedStatusRequest) returns (GetDay0SeedStatusResponse);
+  rpc DiffNodeConfig(DiffNodeConfigRequest) returns (DiffNodeConfigResponse);
+  rpc ApplyNodeConfig(ApplyNodeConfigRequest) returns (ApplyNodeConfigResponse);
+  rpc InstallPolicyBundle(InstallPolicyBundleRequest) returns (InstallPolicyBundleResponse);
 }
 
 message GetNodeInfoRequest {}
@@ -61,4 +65,154 @@ message ShutdownRequest {
 message ShutdownResponse {
   bool accepted = 1;
   string saga_id = 2;
+}
+
+// Source used to deliver a signed Day-0 bootstrap seed (ADR-0002).
+enum Day0SeedSource {
+  DAY0_SEED_SOURCE_UNSPECIFIED = 0;
+  DAY0_SEED_SOURCE_SMBIOS_OEM = 1;
+  DAY0_SEED_SOURCE_EFI_COMPANION = 2;
+  DAY0_SEED_SOURCE_NOCLOUD_VERIFIED = 3;
+}
+
+message Day0NetworkDefaults {
+  string interface_name = 1;
+  bool dhcp_v4 = 2;
+  bool slaac_v6 = 3;
+  repeated string cidr_addrs = 4;
+  uint32 vlan_id = 5;
+  string gateway = 6;
+  repeated string dns_servers = 7;
+}
+
+message Day0OperatorBinding {
+  SpiffeId spiffe_id = 1;
+  repeated string roles = 2;
+}
+
+message Day0SeedPayload {
+  uint64 schema_version = 1;
+  string node_id = 2;
+  string trust_domain = 3;
+  Day0NetworkDefaults network = 4;
+  repeated Day0OperatorBinding operator_bindings = 5;
+  uint64 issued_unix_ms = 6;
+  uint64 expires_unix_ms = 7;
+}
+
+message SignedDay0Seed {
+  Day0SeedSource source = 1;
+  Day0SeedPayload payload = 2;
+  string signer_key_id = 3;
+  string signature_algorithm = 4;
+  bytes signature = 5;
+}
+
+message GetDay0SeedStatusRequest {}
+
+message GetDay0SeedStatusResponse {
+  bool seed_present = 1;
+  bool signature_verified = 2;
+  Day0SeedSource source = 3;
+  string signer_key_id = 4;
+  string trust_domain = 5;
+  uint64 verified_unix_ms = 6;
+  string detail = 7;
+}
+
+message SysctlEntry {
+  string key = 1;
+  string value = 2;
+}
+
+message NodeConfigInterface {
+  string name = 1;
+  uint32 mtu = 2;
+  repeated string cidr_addrs = 3;
+  uint32 vlan_id = 4;
+  bool dhcp_v4 = 5;
+  bool slaac_v6 = 6;
+  repeated string dns_servers = 7;
+}
+
+message NodeConfigWireGuardPeer {
+  string interface_name = 1;
+  string peer_public_key_b64 = 2;
+  string endpoint = 3;
+  repeated string allowed_ips = 4;
+  uint32 persistent_keepalive_secs = 5;
+}
+
+message NodeConfigVolume {
+  string volume_id = 1;
+  uint64 size_bytes = 2;
+}
+
+message BreakGlassApproval {
+  SpiffeId approver = 1;
+  string key_id = 2;
+  string ticket_id = 3;
+  uint64 approved_unix_ms = 4;
+  bytes signature = 5;
+}
+
+message SignedPolicyBundle {
+  uint64 revision = 1;
+  string policy_cedar = 2;
+  string signer_key_id = 3;
+  string signature_algorithm = 4;
+  bytes signature = 5;
+  uint64 issued_unix_ms = 6;
+  uint64 expires_unix_ms = 7;
+  repeated BreakGlassApproval break_glass_approvals = 8;
+}
+
+// Declarative node-local configuration reconciled via tecus sagas (ADR-0001).
+message NodeConfig {
+  uint64 schema_version = 1;
+  string node_id = 2;
+  string trust_domain = 3;
+  repeated SysctlEntry sysctls = 4;
+  repeated NodeConfigInterface interfaces = 5;
+  repeated NodeConfigWireGuardPeer wireguard_peers = 6;
+  repeated NodeConfigVolume volumes = 7;
+  SignedPolicyBundle policy_bundle = 8;
+}
+
+message ConfigDriftItem {
+  string field_path = 1;
+  string current_value = 2;
+  string desired_value = 3;
+  string action = 4;
+}
+
+message DiffNodeConfigRequest {
+  NodeConfig desired = 1;
+}
+
+message DiffNodeConfigResponse {
+  bool in_sync = 1;
+  repeated ConfigDriftItem drifts = 2;
+}
+
+message ApplyNodeConfigRequest {
+  NodeConfig desired = 1;
+  bool dry_run = 2;
+}
+
+message ApplyNodeConfigResponse {
+  bool applied = 1;
+  string saga_id = 2;
+  repeated ConfigDriftItem drifts = 3;
+}
+
+message InstallPolicyBundleRequest {
+  SignedPolicyBundle bundle = 1;
+  bool dry_run = 2;
+}
+
+message InstallPolicyBundleResponse {
+  bool installed = 1;
+  uint64 active_revision = 2;
+  string saga_id = 3;
 }

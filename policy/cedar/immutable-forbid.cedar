@@ -36,3 +36,15 @@ forbid (
 ) when {
     context.ttl_seconds > 900 || context.ttl_seconds <= 0
 };
+
+// Break-glass overrides require M-of-N dual-operator quorum (>= 2) and a 1..=900 second TTL.
+forbid (
+    principal,
+    action == Ibitus::Action::"BreakGlassOverride",
+    resource is Ibitus::Node
+) when {
+    context.break_glass_quorum < 2
+        || context.break_glass_approvals < context.break_glass_quorum
+        || context.ttl_seconds <= 0
+        || context.ttl_seconds > 900
+};

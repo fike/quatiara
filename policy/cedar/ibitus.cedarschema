@@ -17,11 +17,13 @@ namespace Ibitus {
     is_host_root: Bool,
   };
 
-  action NodeRead, NodeAdmin, AronRead, PisanRead, PisanManage, InspectRead, PisasuRead, PisasuUpdate, StorageRead, StorageManage appliesTo {
+  action NodeRead, NodeAdmin, NodeConfigApply, PolicyBundleInstall, BreakGlassOverride, HardwareRead, AronRead, PisanRead, PisanManage, InspectRead, PisasuRead, PisasuUpdate, StorageRead, StorageManage appliesTo {
     principal: [Principal],
     resource: [Node],
     context: {
       ttl_seconds: Long,
+      break_glass_approvals: Long,
+      break_glass_quorum: Long,
     }
   };
 
@@ -30,6 +32,8 @@ namespace Ibitus {
     resource: [Node, Cotis],
     context: {
       ttl_seconds: Long,
+      break_glass_approvals: Long,
+      break_glass_quorum: Long,
     }
   };
 
@@ -38,6 +42,8 @@ namespace Ibitus {
     resource: [Cotis],
     context: {
       ttl_seconds: Long,
+      break_glass_approvals: Long,
+      break_glass_quorum: Long,
     }
   };
 }
