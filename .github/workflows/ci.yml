@@ -37,29 +37,8 @@ jobs:
         with:
           components: rustfmt, clippy, llvm-tools-preview
 
-      - name: Check shell scripts and multi-agent harness parity
-        run: |
-          shellcheck scripts/release-check.sh scripts/sync-agents.sh scripts/test-sync-agents.sh scripts/verify.sh
-          ./scripts/test-sync-agents.sh
-
-      - name: Check formatting
-        run: cargo fmt --all -- --check
-
-      - name: Check feature matrix
-        run: |
-          cargo check --no-default-features --locked
-          cargo check --no-default-features --features grpc-transport --locked
-
-      - name: Run Clippy
-        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
-
-      - name: Check fuzz targets compile cleanly
-        run: cargo clippy --manifest-path fuzz/Cargo.toml --bins -- -D warnings
-
-      - name: Run locked unit tests
-        run: |
-          cargo test --no-default-features --locked
-          cargo test --workspace --all-features --locked
+      - name: Run unified verification gates
+        run: ./scripts/verify.sh
 
       - name: Supply-chain and license check (workspace)
         uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
@@ -72,12 +51,7 @@ jobs:
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
-          tool: cargo-llvm-cov
-
-      - name: Verify rustdoc builds without warnings
-        env:
-          RUSTDOCFLAGS: -D warnings
-        run: cargo doc --workspace --all-features --no-deps
+          tool: cargo-llvm-cov@0.9.4
 
       - name: Enforce >= 80% statement coverage
         run: cargo llvm-cov --workspace --all-features --summary-only --fail-under-lines 80

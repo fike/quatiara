@@ -13,7 +13,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-quatiara = { path = ".." }
+quatiara = { path = "..", features = ["policy", "client-transport"] }
 serde_json = "1.0"
 
 [[bin]]

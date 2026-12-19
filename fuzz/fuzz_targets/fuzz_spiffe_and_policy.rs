@@ -8,6 +8,10 @@ use std::sync::LazyLock;
 use libfuzzer_sys::fuzz_target;
 use quatiara::policy::{Action, PolicyEvaluator, RequestContext, TargetResource};
 use quatiara::spiffe::SpiffeId;
+use quatiara::transport::{
+    GatewayEndpoint, MAX_UNIX_SOCKET_PATH_BYTES, MtlsClientMaterials, build_mtls_client_config,
+    extract_single_spiffe_san,
+};
 
 static DEFAULT_EVALUATOR: LazyLock<PolicyEvaluator> =
     LazyLock::new(|| PolicyEvaluator::new_default().expect("default policy must compile"));
@@ -135,5 +139,56 @@ fuzz_target!(|data: &[u8]| {
                 .expect("deserialized SpiffeId must pass SpiffeId::parse");
             assert_eq!(re_parsed, from_json);
         }
+
+        if let Ok(ep) = GatewayEndpoint::parse(raw) {
+            match ep {
+                GatewayEndpoint::Unix(path) => {
+                    assert!(path.as_os_str().len() <= MAX_UNIX_SOCKET_PATH_BYTES);
+                }
+                GatewayEndpoint::Https { port, .. } => {
+                    assert!(port > 0);
+                }
+            }
+        }
+    }
+
+    if let Ok(from_slice) = serde_json::from_slice::<SpiffeId>(payload) {
+        let re_parsed = SpiffeId::parse(&from_slice.to_string())
+            .expect("binary-deserialized SpiffeId must pass SpiffeId::parse");
+        assert_eq!(re_parsed, from_slice);
+        if let Ok(scoped) = PolicyEvaluator::for_trust_domain(from_slice.trust_domain()) {
+            let foreign = TargetResource::Node {
+                id: "foreign-node".to_owned(),
+                trust_domain: "foreign.example".to_owned(),
+                is_host_root: false,
+            };
+            let roles = from_slice
+                .role_from_path()
+                .map_or_else(Vec::new, |r| vec![r.to_owned()]);
+            if let Ok(decision) = scoped.authorize(
+                &from_slice,
+                &roles,
+                action,
+                &foreign,
+                RequestContext::with_ttl(ttl),
+            ) && from_slice.trust_domain() != "foreign.example"
+            {
+                assert!(!decision.allowed, "cross-domain access must be denied");
+            }
+        }
+    }
+
+    if let Ok(san_id) = extract_single_spiffe_san(payload) {
+        let re_parsed = SpiffeId::parse(&san_id.to_string())
+            .expect("extracted SAN SpiffeId must pass SpiffeId::parse");
+        assert_eq!(re_parsed, san_id);
+    }
+
+    let third = payload.len() / 3;
+    let (ca_pem, rest) = payload.split_at(third);
+    let (cert_pem, key_pem) = rest.split_at(rest.len() / 2);
+    let materials = MtlsClientMaterials::new(ca_pem.to_vec(), cert_pem.to_vec(), key_pem.to_vec());
+    if let Ok(expected) = SpiffeId::parse("spiffe://ibitus.internal/system/oquenad") {
+        let _ = build_mtls_client_config(&materials, &expected);
     }
 });
