@@ -6,6 +6,7 @@
 #[cfg(feature = "policy")]
 pub mod policy;
 pub mod spiffe;
+pub use spiffe::{RESERVED_COTIS_NAMES, SYSTEM_COTIS_NAMES};
 #[cfg(feature = "client-transport")]
 pub mod transport;
 

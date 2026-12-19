@@ -11,6 +11,35 @@ const SPIFFE_SCHEME: &str = "spiffe://";
 const MAX_TRUST_DOMAIN_LEN: usize = 255;
 const MAX_SPIFFE_URI_LEN: usize = 2048;
 
+/// Reserved System Cotis names that must never be treated as workload Cotes.
+pub const SYSTEM_COTIS_NAMES: &[&str] = &[
+    "ipisd", "arond", "oquenad", "ocad", "pisand", "maiand", "pisasud",
+];
+
+/// Reserved Cotis identifiers and role/control-plane namespaces blocked from workload use and JWT minting.
+pub const RESERVED_COTIS_NAMES: &[&str] = &[
+    "ipisd",
+    "arond",
+    "oquenad",
+    "ocad",
+    "pisand",
+    "maiand",
+    "pisasud",
+    "root",
+    "host",
+    "system",
+    "node",
+    "init.scope",
+    "workloads",
+    "ntpd-rs",
+    "admin",
+    "operator",
+    "auditor",
+    "updater",
+    "debugger",
+    "viewer",
+];
+
 /// Validation error returned when parsing a SPIFFE ID URI.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum SpiffeError {
@@ -42,14 +71,29 @@ pub struct SpiffeId {
 }
 
 impl SpiffeId {
-    fn from_parts(trust_domain: String, path: String) -> Result<Self, SpiffeError> {
+    /// Constructs and validates a `SpiffeId` from separate `trust_domain` and `path` parts
+    /// without allocating a combined URI buffer before enforcing length limits.
+    pub fn from_parts(trust_domain: String, path: String) -> Result<Self, SpiffeError> {
+        if SPIFFE_SCHEME
+            .len()
+            .saturating_add(trust_domain.len())
+            .saturating_add(path.len())
+            > MAX_SPIFFE_URI_LEN
+        {
+            return Err(SpiffeError::TooLong);
+        }
+        if trust_domain.contains('@') {
+            return Err(SpiffeError::UserinfoNotAllowed);
+        }
+        if trust_domain.contains(['?', '#']) || path.contains(['?', '#']) {
+            return Err(SpiffeError::QueryOrFragmentNotAllowed);
+        }
         if !path.is_empty() && !path.starts_with('/') {
             return Err(SpiffeError::InvalidPath(path));
         }
-        if trust_domain.contains('/') {
-            return Err(SpiffeError::InvalidTrustDomain(trust_domain));
-        }
-        Self::parse(&format!("{SPIFFE_SCHEME}{trust_domain}{path}"))
+        validate_trust_domain(&trust_domain)?;
+        validate_path(&path)?;
+        Ok(Self { trust_domain, path })
     }
 
     /// Parses and validates a SPIFFE ID string.
@@ -124,6 +168,14 @@ impl FromStr for SpiffeId {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         Self::parse(s)
+    }
+}
+
+impl TryFrom<&crate::v0::SpiffeId> for SpiffeId {
+    type Error = SpiffeError;
+
+    fn try_from(proto: &crate::v0::SpiffeId) -> Result<Self, Self::Error> {
+        Self::from_parts(proto.trust_domain.clone(), proto.path.clone())
     }
 }
 
@@ -210,7 +262,12 @@ impl<'de> de::Visitor<'de> for SpiffeIdVisitor {
 }
 
 fn validate_trust_domain(domain: &str) -> Result<(), SpiffeError> {
-    if domain.is_empty() || domain.len() > MAX_TRUST_DOMAIN_LEN || domain == "." || domain == ".." {
+    if domain.is_empty()
+        || domain.len() > MAX_TRUST_DOMAIN_LEN
+        || domain.starts_with('.')
+        || domain.ends_with('.')
+        || domain.contains("..")
+    {
         return Err(SpiffeError::InvalidTrustDomain(domain.to_owned()));
     }
     if !domain
@@ -339,10 +396,16 @@ mod tests {
         let over_uri = format!("spiffe://a.b/{}", "x".repeat(2050));
         assert_eq!(SpiffeId::parse(&over_uri), Err(SpiffeError::TooLong));
 
-        // Reject dot trust domains, control/whitespace chars, and empty subjects.
+        // Reject dot trust domains, leading/trailing/consecutive dots, control/whitespace chars, and empty subjects.
         for bad_domain in [
             "spiffe://.",
             "spiffe://..",
+            "spiffe://...",
+            "spiffe://.a/ok",
+            "spiffe://a./ok",
+            "spiffe://a..b/ok",
+            "spiffe://.ibitus.internal/ok",
+            "spiffe://ibitus.internal./ok",
             "spiffe://a b/ok",
             "spiffe://a\t/ok",
         ] {
@@ -486,5 +549,78 @@ mod tests {
                 .expect("binary struct deserializes");
         assert_eq!(binary_ok, valid);
         assert!(SpiffeId::deserialize(NonHumanPairDe("ibitus.internal", "no-slash")).is_err());
+    }
+
+    #[test]
+    fn from_parts_try_from_proto_and_reserved_names() {
+        let proto = crate::v0::SpiffeId {
+            trust_domain: "ibitus.internal".to_owned(),
+            path: "/workload/api".to_owned(),
+        };
+        let parsed = SpiffeId::try_from(&proto).expect("valid proto SpiffeId");
+        assert_eq!(parsed.to_string(), "spiffe://ibitus.internal/workload/api");
+
+        // Exact MAX_SPIFFE_URI_LEN boundary succeeds; +1 fails with TooLong before formatting.
+        let td = "a.b".to_owned();
+        let max_path_len = MAX_SPIFFE_URI_LEN - SPIFFE_SCHEME.len() - td.len() - 1;
+        let exact_path = format!("/{}", "x".repeat(max_path_len));
+        assert!(SpiffeId::from_parts(td.clone(), exact_path).is_ok());
+
+        let over_path = format!("/{}", "x".repeat(max_path_len + 1));
+        assert_eq!(
+            SpiffeId::from_parts(td, over_path),
+            Err(SpiffeError::TooLong)
+        );
+
+        assert_eq!(
+            SpiffeId::from_parts("user@ibitus.internal".to_owned(), "/a".to_owned()),
+            Err(SpiffeError::UserinfoNotAllowed)
+        );
+        for (td, path) in [
+            ("ibitus.internal?x=1", "/a"),
+            ("ibitus.internal#frag", "/a"),
+            ("ibitus.internal", "/a?x=1"),
+            ("ibitus.internal", "/a#frag"),
+        ] {
+            assert_eq!(
+                SpiffeId::from_parts(td.to_owned(), path.to_owned()),
+                Err(SpiffeError::QueryOrFragmentNotAllowed),
+                "expected QueryOrFragmentNotAllowed for ({td}, {path})"
+            );
+        }
+        assert!(matches!(
+            SpiffeId::from_parts("a".repeat(256), "/ok".to_owned()),
+            Err(SpiffeError::InvalidTrustDomain(_))
+        ));
+        assert!(matches!(
+            SpiffeId::from_parts("a/b".to_owned(), "/ok".to_owned()),
+            Err(SpiffeError::InvalidTrustDomain(_))
+        ));
+        assert!(matches!(
+            SpiffeId::from_parts("a..b".to_owned(), "/ok".to_owned()),
+            Err(SpiffeError::InvalidTrustDomain(_))
+        ));
+        assert!(matches!(
+            SpiffeId::from_parts("ibitus.internal".to_owned(), "no-slash".to_owned()),
+            Err(SpiffeError::InvalidPath(_))
+        ));
+        assert!(SpiffeId::from_parts("ibitus.internal".to_owned(), String::new()).is_ok());
+
+        for name in [
+            "ipisd", "arond", "oquenad", "ocad", "pisand", "maiand", "pisasud",
+        ] {
+            assert!(SYSTEM_COTIS_NAMES.contains(&name), "missing {name}");
+            assert!(RESERVED_COTIS_NAMES.contains(&name), "missing {name}");
+        }
+        for name in [
+            "root",
+            "host",
+            "system",
+            "init.scope",
+            "workloads",
+            "ntpd-rs",
+        ] {
+            assert!(RESERVED_COTIS_NAMES.contains(&name), "missing {name}");
+        }
     }
 }
