@@ -12,19 +12,22 @@ use quatiara::spiffe::SpiffeId;
 static DEFAULT_EVALUATOR: LazyLock<PolicyEvaluator> =
     LazyLock::new(|| PolicyEvaluator::new_default().expect("default policy must compile"));
 
-const ACTIONS: [Action; 13] = [
+const ACTIONS: [Action; 16] = [
     Action::NodeRead,
     Action::NodeAdmin,
+    Action::CotisRead,
     Action::CotisManage,
     Action::CotisDebug,
     Action::AronRead,
     Action::AronMintJwt,
+    Action::PisanRead,
     Action::PisanManage,
     Action::InspectRead,
     Action::InspectCapture,
     Action::InspectExportUnsanitized,
     Action::PisasuRead,
     Action::PisasuUpdate,
+    Action::StorageRead,
     Action::StorageManage,
 ];
 
@@ -81,10 +84,14 @@ fuzz_target!(|data: &[u8]| {
                 &target,
                 RequestContext::with_ttl(ttl),
             );
-            if action == Action::CotisDebug && target_is_node {
+            if matches!(
+                action,
+                Action::CotisDebug | Action::CotisManage | Action::AronMintJwt | Action::InspectCapture
+            ) && target_is_node
+            {
                 assert!(
                     !matches!(eval_res, Ok(ref d) if d.allowed),
-                    "CotisDebug must never be allowed against Node targets"
+                    "{action:?} must never be allowed against Node targets"
                 );
             }
             if let Ok(decision) = eval_res
@@ -95,20 +102,29 @@ fuzz_target!(|data: &[u8]| {
                     target.trust_domain(),
                     "cross-trust-domain access must be denied"
                 );
+                assert!(!is_host_root, "host-root targets must never be allowed");
+                if !target_is_node {
+                    assert!(
+                        !is_system_cotis,
+                        "system cotis targets must never be allowed"
+                    );
+                }
                 if action == Action::CotisDebug {
                     assert!(!target_is_node);
-                    assert!(!is_system_cotis);
-                    assert!(!is_host_root);
                     assert!((1..=900).contains(&ttl));
-                }
-                if action == Action::CotisManage {
-                    assert!(!is_system_cotis);
-                    assert!(!is_host_root);
                 }
                 if roles.as_slice() == ["auditor"] {
                     assert!(!matches!(
                         action,
-                        Action::InspectCapture | Action::InspectExportUnsanitized
+                        Action::NodeAdmin
+                            | Action::PisasuUpdate
+                            | Action::PisanManage
+                            | Action::StorageManage
+                            | Action::CotisManage
+                            | Action::CotisDebug
+                            | Action::AronMintJwt
+                            | Action::InspectCapture
+                            | Action::InspectExportUnsanitized
                     ));
                 }
             }
