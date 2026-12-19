@@ -11,6 +11,7 @@ service AronService {
   rpc GetAttestationStatus(GetAttestationStatusRequest) returns (GetAttestationStatusResponse);
   rpc MintJwtSvid(MintJwtSvidRequest) returns (MintJwtSvidResponse);
   rpc GetClockReadiness(GetClockReadinessRequest) returns (GetClockReadinessResponse);
+  rpc GetAttestationQuote(GetAttestationQuoteRequest) returns (GetAttestationQuoteResponse);
 }
 
 message GetTrustBundleRequest {
@@ -58,4 +59,23 @@ message GetClockReadinessResponse {
   bool rtc_synced = 2;
   int64 estimated_offset_micros = 3;
   string source_daemon = 4;
+  bool nts_verified = 5;
+}
+
+message GetAttestationQuoteRequest {
+  bytes nonce = 1;
+  uint32 pcr_mask = 2;
+  string pcr_hash_alg = 3;
+}
+
+message GetAttestationQuoteResponse {
+  bytes ak_public_der = 1;
+  string ak_key_id = 2;
+  bytes tpms_attest = 3;
+  bytes signature = 4;
+  string signature_algorithm = 5;
+  bytes tcg_event_log = 6;
+  uint32 pcr_mask = 7;
+  map<uint32, bytes> pcr_values = 8;
+  uint64 quoted_unix_ms = 9;
 }

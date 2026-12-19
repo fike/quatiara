@@ -46,6 +46,8 @@ pub enum Action {
     NodeRead,
     /// Reboot or shut down the sovereign node.
     NodeAdmin,
+    /// Cryptographically wipe state and factory-reset the sovereign node.
+    NodeReset,
     /// Reconcile declarative node-local configuration via `tecus` sagas.
     NodeConfigApply,
     /// Install a signed dynamic Cedar policy bundle subordinate to immutable forbids.
@@ -62,6 +64,8 @@ pub enum Action {
     CotisDebug,
     /// Read trust bundle, attestation status, and clock readiness from `arond`.
     AronRead,
+    /// Request a remote TPM 2.0 attestation quote and TCG measured-boot event log.
+    AronAttest,
     /// Mint an audience-scoped JWT-SVID from `arond` for a target workload Cotis.
     AronMintJwt,
     /// Read network interfaces, mesh status, and datapath stats from `pisand`.
@@ -78,10 +82,14 @@ pub enum Action {
     PisasuRead,
     /// Stage, commit, rollback, or confirm boot health on A/B slots via `pisasud`.
     PisasuUpdate,
+    /// List, mount, or unmount signed immutable `sysext` images via `pisasud`.
+    PisasuSysextManage,
     /// Read encrypted state partition status, OCI image list, and volume list.
     StorageRead,
     /// Manage local encrypted state volumes and OCI image blobs.
     StorageManage,
+    /// Wrap and export a LUKS2 recovery key escrow blob.
+    StorageRecoveryEscrow,
 }
 
 impl Action {
@@ -90,6 +98,7 @@ impl Action {
         match self {
             Self::NodeRead => "NodeRead",
             Self::NodeAdmin => "NodeAdmin",
+            Self::NodeReset => "NodeReset",
             Self::NodeConfigApply => "NodeConfigApply",
             Self::PolicyBundleInstall => "PolicyBundleInstall",
             Self::BreakGlassOverride => "BreakGlassOverride",
@@ -98,6 +107,7 @@ impl Action {
             Self::CotisManage => "CotisManage",
             Self::CotisDebug => "CotisDebug",
             Self::AronRead => "AronRead",
+            Self::AronAttest => "AronAttest",
             Self::AronMintJwt => "AronMintJwt",
             Self::PisanRead => "PisanRead",
             Self::PisanManage => "PisanManage",
@@ -106,8 +116,10 @@ impl Action {
             Self::InspectExportUnsanitized => "InspectExportUnsanitized",
             Self::PisasuRead => "PisasuRead",
             Self::PisasuUpdate => "PisasuUpdate",
+            Self::PisasuSysextManage => "PisasuSysextManage",
             Self::StorageRead => "StorageRead",
             Self::StorageManage => "StorageManage",
+            Self::StorageRecoveryEscrow => "StorageRecoveryEscrow",
         }
     }
 }
@@ -1458,5 +1470,104 @@ permit (
                 .unwrap()
                 .allowed
         );
+    }
+
+    #[test]
+    fn v020_contract_gap_actions_enforce_least_privilege_and_forbids() {
+        let eval = PolicyEvaluator::new_default().unwrap();
+        let node = TargetResource::node("node-01", TRUST_DOMAIN);
+        let host_root = TargetResource::Node {
+            id: "host".to_owned(),
+            trust_domain: TRUST_DOMAIN.to_owned(),
+            is_host_root: true,
+        };
+        let op = principal("/role/operator/alice");
+        let auditor = principal("/role/auditor/bob");
+        let updater = principal("/role/updater/ci");
+        let debugger = principal("/role/debugger/oncall");
+        let foreign_op = SpiffeId::parse("spiffe://other.example/role/operator/mallory").unwrap();
+
+        for action in [
+            Action::NodeReset,
+            Action::AronAttest,
+            Action::StorageRecoveryEscrow,
+            Action::PisasuSysextManage,
+        ] {
+            assert!(
+                eval.authorize_spiffe_principal(&op, action, &node, RequestContext::none())
+                    .unwrap()
+                    .allowed,
+                "operator must be allowed {action:?}"
+            );
+            assert!(
+                !eval
+                    .authorize_spiffe_principal(&debugger, action, &node, RequestContext::none())
+                    .unwrap()
+                    .allowed,
+                "debugger must be denied {action:?}"
+            );
+            assert!(
+                !eval
+                    .authorize_spiffe_principal(&foreign_op, action, &node, RequestContext::none())
+                    .unwrap()
+                    .allowed,
+                "cross-domain operator must be denied {action:?}"
+            );
+            assert!(
+                !eval
+                    .authorize_spiffe_principal(&op, action, &host_root, RequestContext::none())
+                    .unwrap()
+                    .allowed,
+                "host root must be denied {action:?}"
+            );
+        }
+
+        // Auditor gets AronAttest only.
+        assert!(
+            eval.authorize_spiffe_principal(
+                &auditor,
+                Action::AronAttest,
+                &node,
+                RequestContext::none()
+            )
+            .unwrap()
+            .allowed
+        );
+        for action in [
+            Action::NodeReset,
+            Action::StorageRecoveryEscrow,
+            Action::PisasuSysextManage,
+        ] {
+            assert!(
+                !eval
+                    .authorize_spiffe_principal(&auditor, action, &node, RequestContext::none())
+                    .unwrap()
+                    .allowed
+            );
+        }
+
+        // Updater gets PisasuSysextManage only among the 4 new actions.
+        assert!(
+            eval.authorize_spiffe_principal(
+                &updater,
+                Action::PisasuSysextManage,
+                &node,
+                RequestContext::none()
+            )
+            .unwrap()
+            .allowed
+        );
+        for action in [
+            Action::NodeReset,
+            Action::AronAttest,
+            Action::StorageRecoveryEscrow,
+        ] {
+            assert!(
+                !eval
+                    .authorize_spiffe_principal(&updater, action, &node, RequestContext::none())
+                    .unwrap()
+                    .allowed
+            );
+        }
     }
 }

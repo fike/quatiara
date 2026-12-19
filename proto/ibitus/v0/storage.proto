@@ -12,6 +12,7 @@ service StorageService {
   rpc CreateVolume(CreateVolumeRequest) returns (CreateVolumeResponse);
   rpc DeleteVolume(DeleteVolumeRequest) returns (DeleteVolumeResponse);
   rpc ListVolumes(ListVolumesRequest) returns (ListVolumesResponse);
+  rpc EscrowRecoveryKey(EscrowRecoveryKeyRequest) returns (EscrowRecoveryKeyResponse);
 }
 
 message GetStatePartitionStatusRequest {}
@@ -22,11 +23,23 @@ message GetStatePartitionStatusResponse {
   uint64 total_bytes = 3;
   uint64 free_bytes = 4;
   string filesystem = 5;
+  repeated uint32 tpm_pcr_indices = 6;
+  bool recovery_key_escrowed = 7;
+  string luks_uuid = 8;
+}
+
+message CosignVerificationPolicy {
+  bool required = 1;
+  string certificate_identity_regexp = 2;
+  string certificate_oidc_issuer = 3;
+  bytes trusted_public_key_pem = 4;
+  bool require_rekor_tlog = 5;
 }
 
 message PullImageRequest {
   string image_ref = 1;
   string expected_digest_sha256 = 2;
+  CosignVerificationPolicy cosign_policy = 3;
 }
 
 message ImageRecord {
@@ -34,6 +47,8 @@ message ImageRecord {
   string digest_sha256 = 2;
   uint64 size_bytes = 3;
   uint64 pulled_unix_ms = 4;
+  bool signature_verified = 5;
+  string verified_signer = 6;
 }
 
 message PullImageResponse {
@@ -83,4 +98,15 @@ message ListVolumesRequest {}
 
 message ListVolumesResponse {
   repeated VolumeRecord volumes = 1;
+}
+
+message EscrowRecoveryKeyRequest {
+  bytes wrapping_public_key_pem = 1;
+}
+
+message EscrowRecoveryKeyResponse {
+  bytes wrapped_recovery_key = 1;
+  string key_fingerprint_sha256 = 2;
+  uint32 luks_keyslot = 3;
+  uint64 created_unix_ms = 4;
 }

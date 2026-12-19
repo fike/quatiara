@@ -17,7 +17,7 @@ namespace Ibitus {
     is_host_root: Bool,
   };
 
-  action NodeRead, NodeAdmin, NodeConfigApply, PolicyBundleInstall, BreakGlassOverride, HardwareRead, AronRead, PisanRead, PisanManage, InspectRead, PisasuRead, PisasuUpdate, StorageRead, StorageManage appliesTo {
+  action NodeRead, NodeAdmin, NodeReset, NodeConfigApply, PolicyBundleInstall, BreakGlassOverride, HardwareRead, AronRead, AronAttest, PisanRead, PisanManage, InspectRead, PisasuRead, PisasuUpdate, PisasuSysextManage, StorageRead, StorageManage, StorageRecoveryEscrow appliesTo {
     principal: [Principal],
     resource: [Node],
     context: {
