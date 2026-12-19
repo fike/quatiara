@@ -16,6 +16,7 @@ service NodeService {
   rpc DiffNodeConfig(DiffNodeConfigRequest) returns (DiffNodeConfigResponse);
   rpc ApplyNodeConfig(ApplyNodeConfigRequest) returns (ApplyNodeConfigResponse);
   rpc InstallPolicyBundle(InstallPolicyBundleRequest) returns (InstallPolicyBundleResponse);
+  rpc ResetNode(ResetNodeRequest) returns (ResetNodeResponse);
 }
 
 message GetNodeInfoRequest {}
@@ -39,6 +40,8 @@ message GetHealthResponse {
   bool clock_synchronized = 2;
   bool dm_verity_enforced = 3;
   uint64 ipisd_rss_bytes = 4;
+  bool watchdog_healthy = 5;
+  uint64 watchdog_last_pet_unix_ms = 6;
 }
 
 message ListSystemCotesRequest {}
@@ -215,4 +218,17 @@ message InstallPolicyBundleResponse {
   bool installed = 1;
   uint64 active_revision = 2;
   string saga_id = 3;
+}
+
+message ResetNodeRequest {
+  bool wipe_state_partition = 1;
+  bool clear_tpm_seal = 2;
+  bool reboot_to_maintenance = 3;
+  string confirmation_token = 4;
+  string reason = 5;
+}
+
+message ResetNodeResponse {
+  bool accepted = 1;
+  string saga_id = 2;
 }

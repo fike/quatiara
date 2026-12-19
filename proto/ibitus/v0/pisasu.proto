@@ -13,6 +13,9 @@ service PisasuService {
   rpc RollbackUpdate(RollbackUpdateRequest) returns (RollbackUpdateResponse);
   rpc ConfirmBootHealth(ConfirmBootHealthRequest) returns (ConfirmBootHealthResponse);
   rpc GetSagaStatus(GetSagaStatusRequest) returns (GetSagaStatusResponse);
+  rpc ListSysexts(ListSysextsRequest) returns (ListSysextsResponse);
+  rpc MountSysext(MountSysextRequest) returns (MountSysextResponse);
+  rpc UnmountSysext(UnmountSysextRequest) returns (UnmountSysextResponse);
 }
 
 message SlotMetadata {
@@ -84,4 +87,40 @@ message GetSagaStatusResponse {
   string state = 2;
   repeated string completed_steps = 3;
   string last_error = 4;
+}
+
+message SysextRecord {
+  string name = 1;
+  string version = 2;
+  string verity_root_hash = 3;
+  string mount_path = 4;
+  bool verified = 5;
+  bool mounted = 6;
+}
+
+message ListSysextsRequest {}
+
+message ListSysextsResponse {
+  repeated SysextRecord sysexts = 1;
+}
+
+message MountSysextRequest {
+  string name = 1;
+  string image_path = 2;
+  string expected_verity_root_hash = 3;
+  bytes signature = 4;
+}
+
+message MountSysextResponse {
+  SysextRecord sysext = 1;
+  string saga_id = 2;
+}
+
+message UnmountSysextRequest {
+  string name = 1;
+}
+
+message UnmountSysextResponse {
+  bool unmounted = 1;
+  string saga_id = 2;
 }

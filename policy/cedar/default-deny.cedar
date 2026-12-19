@@ -9,19 +9,23 @@ permit (
     action in [
         Ibitus::Action::"NodeRead",
         Ibitus::Action::"NodeAdmin",
+        Ibitus::Action::"NodeReset",
         Ibitus::Action::"NodeConfigApply",
         Ibitus::Action::"PolicyBundleInstall",
         Ibitus::Action::"BreakGlassOverride",
         Ibitus::Action::"HardwareRead",
         Ibitus::Action::"AronRead",
+        Ibitus::Action::"AronAttest",
         Ibitus::Action::"PisanRead",
         Ibitus::Action::"PisanManage",
         Ibitus::Action::"InspectRead",
         Ibitus::Action::"InspectExportUnsanitized",
         Ibitus::Action::"PisasuRead",
         Ibitus::Action::"PisasuUpdate",
+        Ibitus::Action::"PisasuSysextManage",
         Ibitus::Action::"StorageRead",
         Ibitus::Action::"StorageManage",
+        Ibitus::Action::"StorageRecoveryEscrow",
         Ibitus::Action::"CotisRead"
     ],
     resource is Ibitus::Node
@@ -54,6 +58,7 @@ permit (
         Ibitus::Action::"NodeRead",
         Ibitus::Action::"HardwareRead",
         Ibitus::Action::"AronRead",
+        Ibitus::Action::"AronAttest",
         Ibitus::Action::"PisanRead",
         Ibitus::Action::"InspectRead",
         Ibitus::Action::"PisasuRead",
@@ -80,7 +85,8 @@ permit (
     action in [
         Ibitus::Action::"NodeRead",
         Ibitus::Action::"PisasuRead",
-        Ibitus::Action::"PisasuUpdate"
+        Ibitus::Action::"PisasuUpdate",
+        Ibitus::Action::"PisasuSysextManage"
     ],
     resource is Ibitus::Node
 ) when {

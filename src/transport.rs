@@ -981,6 +981,12 @@ mod tests {
         ) -> Result<Response<crate::v0::InstallPolicyBundleResponse>, Status> {
             Err(Status::unimplemented("unused"))
         }
+        async fn reset_node(
+            &self,
+            _request: Request<crate::v0::ResetNodeRequest>,
+        ) -> Result<Response<crate::v0::ResetNodeResponse>, Status> {
+            Err(Status::unimplemented("unused"))
+        }
     }
 
     fn build_test_server_tls(

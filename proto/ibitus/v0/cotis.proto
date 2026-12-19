@@ -19,6 +19,7 @@ service CotisService {
   rpc RestoreCotis(RestoreCotisRequest) returns (RestoreCotisResponse);
   rpc HotplugResources(HotplugResourcesRequest) returns (HotplugResourcesResponse);
   rpc AttachDebugCotis(AttachDebugCotisRequest) returns (AttachDebugCotisResponse);
+  rpc OpenDebugSession(stream DebugSessionInput) returns (stream DebugSessionOutput);
 }
 
 message PrivateMount {
@@ -41,6 +42,7 @@ message CotisSpec {
   bool requires_io_uring = 9;
   DiskCacheMode disk_cache_mode = 10;
   SpiffeId workload_spiffe_id = 11;
+  bytes trust_attestation = 12;
 }
 
 message CotisRecord {
@@ -155,4 +157,34 @@ message AttachDebugCotisRequest {
 message AttachDebugCotisResponse {
   string debug_cotis_id = 1;
   uint64 expires_unix_ms = 2;
+}
+
+message DebugSessionOpen {
+  string debug_cotis_id = 1;
+  uint32 ttl_seconds = 2;
+  uint32 cols = 3;
+  uint32 rows = 4;
+}
+
+message DebugSessionResize {
+  uint32 cols = 1;
+  uint32 rows = 2;
+}
+
+message DebugSessionInput {
+  oneof frame {
+    DebugSessionOpen open = 1;
+    bytes stdin = 2;
+    DebugSessionResize resize = 3;
+    bool close = 4;
+  }
+}
+
+message DebugSessionOutput {
+  oneof frame {
+    bytes stdout = 1;
+    bytes stderr = 2;
+    int32 exit_code = 3;
+    string audit_event_id = 4;
+  }
 }

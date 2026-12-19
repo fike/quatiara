@@ -8,6 +8,7 @@ service PisanService {
   rpc ListInterfaces(ListInterfacesRequest) returns (ListInterfacesResponse);
   rpc ConfigureInterface(ConfigureInterfaceRequest) returns (ConfigureInterfaceResponse);
   rpc ConfigureWireGuardPeer(ConfigureWireGuardPeerRequest) returns (ConfigureWireGuardPeerResponse);
+  rpc RemoveWireGuardPeer(RemoveWireGuardPeerRequest) returns (RemoveWireGuardPeerResponse);
   rpc GetMeshStatus(GetMeshStatusRequest) returns (GetMeshStatusResponse);
   rpc GetDatapathStats(GetDatapathStatsRequest) returns (GetDatapathStatsResponse);
 }
@@ -26,11 +27,21 @@ message ListInterfacesResponse {
   repeated NetworkInterface interfaces = 1;
 }
 
+message StaticRoute {
+  string destination_cidr = 1;
+  string gateway = 2;
+  uint32 metric = 3;
+}
+
 message ConfigureInterfaceRequest {
   string name = 1;
   uint32 mtu = 2;
   repeated string cidr_addrs = 3;
   uint32 vlan_id = 4;
+  bool dhcp_v4 = 5;
+  bool slaac_v6 = 6;
+  repeated string dns_servers = 7;
+  repeated StaticRoute static_routes = 8;
 }
 
 message ConfigureInterfaceResponse {
@@ -47,6 +58,15 @@ message ConfigureWireGuardPeerRequest {
 
 message ConfigureWireGuardPeerResponse {
   bool configured = 1;
+}
+
+message RemoveWireGuardPeerRequest {
+  string interface_name = 1;
+  string peer_public_key_b64 = 2;
+}
+
+message RemoveWireGuardPeerResponse {
+  bool removed = 1;
 }
 
 message GetMeshStatusRequest {}
