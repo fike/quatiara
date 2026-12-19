@@ -11,6 +11,10 @@ service InspectService {
   rpc StreamLsmEvents(StreamLsmEventsRequest) returns (stream LsmEvent);
   rpc StartPacketCapture(StartPacketCaptureRequest) returns (stream PacketFrame);
   rpc GenerateSupportBundle(GenerateSupportBundleRequest) returns (stream BundleChunk);
+  rpc WatchEvents(WatchEventsRequest) returns (stream NodeEvent);
+  rpc GetHardwareHealth(GetHardwareHealthRequest) returns (GetHardwareHealthResponse);
+  rpc GetTelemetryExportConfig(GetTelemetryExportConfigRequest) returns (GetTelemetryExportConfigResponse);
+  rpc ExportMetricsSnapshot(ExportMetricsSnapshotRequest) returns (ExportMetricsSnapshotResponse);
 }
 
 message ProcessSummary {
@@ -91,4 +95,102 @@ message BundleChunk {
   uint64 offset = 2;
   bytes data = 3;
   bool eof = 4;
+}
+
+// Structured lifecycle, security, hardware, and policy event categories streamed by WatchEvents.
+enum NodeEventKind {
+  NODE_EVENT_KIND_UNSPECIFIED = 0;
+  NODE_EVENT_KIND_COTIS_RESTART = 1;
+  NODE_EVENT_KIND_CEDAR_DENIAL = 2;
+  NODE_EVENT_KIND_SLOT_CHANGE = 3;
+  NODE_EVENT_KIND_SVID_EXPIRY_WARNING = 4;
+  NODE_EVENT_KIND_HARDWARE_ALERT = 5;
+  NODE_EVENT_KIND_CRASH_DUMP_COLLECTED = 6;
+  NODE_EVENT_KIND_POLICY_UPDATED = 7;
+}
+
+message WatchEventsRequest {
+  repeated NodeEventKind kinds = 1;
+  string cotis_id = 2;
+  bool follow = 3;
+  uint32 tail_events = 4;
+}
+
+message NodeEvent {
+  uint64 sequence = 1;
+  uint64 timestamp_unix_ms = 2;
+  NodeEventKind kind = 3;
+  string severity = 4;
+  string cotis_id = 5;
+  string summary = 6;
+  map<string, string> attributes = 7;
+}
+
+message NvmeHealth {
+  string device_path = 1;
+  uint32 percentage_used = 2;
+  uint64 media_errors = 3;
+  int32 temperature_celsius = 4;
+  uint64 available_spare_percent = 5;
+  bool critical_warning = 6;
+}
+
+message EdacEccHealth {
+  string controller_name = 1;
+  uint64 corrected_errors = 2;
+  uint64 uncorrected_errors = 3;
+}
+
+message ThermalZoneReading {
+  string zone_name = 1;
+  int32 temperature_millicelsius = 2;
+  int32 critical_trip_millicelsius = 3;
+}
+
+message PstoreCrashEntry {
+  string entry_name = 1;
+  uint64 collected_unix_ms = 2;
+  uint64 size_bytes = 3;
+  string sha256_digest = 4;
+}
+
+message GetHardwareHealthRequest {}
+
+message GetHardwareHealthResponse {
+  repeated NvmeHealth nvme_devices = 1;
+  repeated EdacEccHealth edac_controllers = 2;
+  repeated ThermalZoneReading thermal_zones = 3;
+  repeated PstoreCrashEntry pstore_entries = 4;
+  uint64 sampled_unix_ms = 5;
+}
+
+enum TelemetryFormat {
+  TELEMETRY_FORMAT_UNSPECIFIED = 0;
+  TELEMETRY_FORMAT_OPENMETRICS = 1;
+  TELEMETRY_FORMAT_OTLP_GRPC = 2;
+}
+
+message TelemetryExportDescriptor {
+  TelemetryFormat format = 1;
+  string endpoint = 2;
+  uint32 interval_seconds = 3;
+  bool require_pq_mtls = 4;
+  bool enabled = 5;
+}
+
+message GetTelemetryExportConfigRequest {}
+
+message GetTelemetryExportConfigResponse {
+  repeated TelemetryExportDescriptor exporters = 1;
+}
+
+message ExportMetricsSnapshotRequest {
+  TelemetryFormat format = 1;
+}
+
+message ExportMetricsSnapshotResponse {
+  TelemetryFormat format = 1;
+  string content_type = 2;
+  bytes payload = 3;
+  uint64 sampled_unix_ms = 4;
 }

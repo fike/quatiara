@@ -33,3 +33,10 @@ IbitusOS eliminates interactive shells (`/bin/sh`), SSH (`sshd`), package manage
   - Cloud Hypervisor avoids `--landlock` + `--restore` + `--kernel` cold-boot fallback bug.
   - Contract & `boasaba::TierMapper` enforce `DiskCacheMode::Writeback` (`DISK_CACHE_MODE_WRITEBACK`) as default/minimum (`UNSAFE` omitted from `DiskCacheMode`; `Unspecified` rejected) to prevent silent committed-write loss.
   - Restoring a memory snapshot over a dirty post-crash disk is forbidden by contract.
+
+## v0.2.0 Contract Security Controls (`ADR-0008`)
+
+- **Signed Day-0 Seed Verification:** Day-0 payloads (`SMBIOS_OEM`, `EFI_COMPANION`, `NOCLOUD_VERIFIED`) are signature-verified before `arond` initiates network attestation; `GetDay0SeedStatus` returns metadata/verification status without exposing raw key material.
+- **Dynamic Cedar Policy & M-of-N Break-Glass:** `InstallPolicyBundle` requires a signed, time-bounded bundle with monotonic `revision` and merges unconditionally with compiled-in `IMMUTABLE_FORBID_POLICY_SRC`. `BreakGlassOverride` is immutably forbidden unless `break_glass_quorum >= 2`, `break_glass_approvals >= break_glass_quorum`, and `1 <= ttl_seconds <= 900`.
+- **Bounded `OpenDebugSession` Isolation (`v0.2.0` vs `v0.3.0`):** Interactive debugging in `v0.2.0` (`#18`) is restricted strictly to ephemeral, non-system, non-host-root Debug Cotes (`1 <= ttl_seconds <= 900`) with emitted `audit_event_id` records. General CRI workload streaming (`ExecCotis`, `AttachCotis`, `StreamCotisLogs`, `PortForwardCotis`) remains deferred to `v0.3.0` (`#7`).
+- **Node-Local Provisioning, Attestation & Reset:** `CotisSpec.trust_attestation` carries workload provenance for server-side verification, `AronService.GetAttestationQuote` enforces bounded nonces (`8..=64` bytes) and valid 24-bit PCR masks, and `NodeService.ResetNode` is gated by a dedicated `NodeReset` Cedar action and confirmation token.

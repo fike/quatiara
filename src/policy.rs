@@ -46,6 +46,14 @@ pub enum Action {
     NodeRead,
     /// Reboot or shut down the sovereign node.
     NodeAdmin,
+    /// Reconcile declarative node-local configuration via `tecus` sagas.
+    NodeConfigApply,
+    /// Install a signed dynamic Cedar policy bundle subordinate to immutable forbids.
+    PolicyBundleInstall,
+    /// Execute a quorum-approved M-of-N break-glass override on a sovereign node.
+    BreakGlassOverride,
+    /// Read NVMe SMART, EDAC ECC, thermal, and `pstore` crash telemetry.
+    HardwareRead,
     /// Read workload Cotis inventory or individual Cotis status.
     CotisRead,
     /// Allocate, start, stop, freeze, thaw, or snapshot Workload Cotes.
@@ -82,6 +90,10 @@ impl Action {
         match self {
             Self::NodeRead => "NodeRead",
             Self::NodeAdmin => "NodeAdmin",
+            Self::NodeConfigApply => "NodeConfigApply",
+            Self::PolicyBundleInstall => "PolicyBundleInstall",
+            Self::BreakGlassOverride => "BreakGlassOverride",
+            Self::HardwareRead => "HardwareRead",
             Self::CotisRead => "CotisRead",
             Self::CotisManage => "CotisManage",
             Self::CotisDebug => "CotisDebug",
@@ -170,21 +182,47 @@ impl TargetResource {
 /// Evaluation context attributes passed to Cedar policies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RequestContext {
-    /// Requested TTL in seconds (used to bound `CotisDebug` to `1..=900`).
+    /// Requested TTL in seconds (used to bound `CotisDebug` and `BreakGlassOverride` to `1..=900`).
     pub ttl_seconds: i64,
+    /// Count of verified distinct operator approvals attached to a break-glass request.
+    pub break_glass_approvals: i64,
+    /// Required M-of-N approval quorum for a break-glass request (must be `>= 2`).
+    pub break_glass_quorum: i64,
 }
 
 impl RequestContext {
-    /// Fail-closed empty context (`ttl_seconds = 0`, rejected by `CotisDebug` TTL rules).
+    /// Fail-closed empty context (`ttl_seconds = 0`, zero break-glass approvals and quorum).
     #[must_use]
     pub const fn none() -> Self {
-        Self { ttl_seconds: 0 }
+        Self {
+            ttl_seconds: 0,
+            break_glass_approvals: 0,
+            break_glass_quorum: 0,
+        }
     }
 
     /// Context carrying an explicit TTL in seconds for `CotisDebug` requests.
     #[must_use]
     pub const fn with_ttl(ttl_seconds: i64) -> Self {
-        Self { ttl_seconds }
+        Self {
+            ttl_seconds,
+            break_glass_approvals: 0,
+            break_glass_quorum: 0,
+        }
+    }
+
+    /// Context carrying explicit TTL and M-of-N quorum attributes for `BreakGlassOverride`.
+    #[must_use]
+    pub const fn with_break_glass(
+        ttl_seconds: i64,
+        break_glass_approvals: i64,
+        break_glass_quorum: i64,
+    ) -> Self {
+        Self {
+            ttl_seconds,
+            break_glass_approvals,
+            break_glass_quorum,
+        }
     }
 }
 
@@ -348,6 +386,14 @@ impl PolicyEvaluator {
         ctx_map.insert(
             "ttl_seconds".to_owned(),
             RestrictedExpression::new_long(ctx.ttl_seconds),
+        );
+        ctx_map.insert(
+            "break_glass_approvals".to_owned(),
+            RestrictedExpression::new_long(ctx.break_glass_approvals),
+        );
+        ctx_map.insert(
+            "break_glass_quorum".to_owned(),
+            RestrictedExpression::new_long(ctx.break_glass_quorum),
         );
         let context =
             Context::from_pairs(ctx_map).map_err(|e| PolicyError::Evaluation(e.to_string()))?;
@@ -1236,5 +1282,181 @@ permit (
             PolicyEvaluator::for_trust_domain("INVALID"),
             Err(PolicyError::Validation(_))
         ));
+    }
+
+    #[test]
+    fn v020_node_config_hardware_policy_bundle_and_break_glass_quorum() {
+        let eval = PolicyEvaluator::new_default().unwrap();
+        let node = TargetResource::node("node-01", TRUST_DOMAIN);
+        let host_root = TargetResource::Node {
+            id: "host".to_owned(),
+            trust_domain: TRUST_DOMAIN.to_owned(),
+            is_host_root: true,
+        };
+        let op = principal("/role/operator/alice");
+        let auditor = principal("/role/auditor/bob");
+        let updater = principal("/role/updater/ci");
+        let debugger = principal("/role/debugger/oncall");
+        let stranger = principal("/workload/stranger");
+        let foreign_op = SpiffeId::parse("spiffe://other.example/role/operator/mallory").unwrap();
+
+        for action in [
+            Action::NodeConfigApply,
+            Action::PolicyBundleInstall,
+            Action::HardwareRead,
+        ] {
+            assert!(
+                eval.authorize_spiffe_principal(&op, action, &node, RequestContext::none())
+                    .unwrap()
+                    .allowed,
+                "operator must be allowed {action:?}"
+            );
+            assert!(
+                !eval
+                    .authorize_spiffe_principal(&stranger, action, &node, RequestContext::none())
+                    .unwrap()
+                    .allowed,
+                "unknown principal must be denied {action:?}"
+            );
+            assert!(
+                !eval
+                    .authorize_spiffe_principal(&foreign_op, action, &node, RequestContext::none())
+                    .unwrap()
+                    .allowed,
+                "cross-domain operator must be denied {action:?}"
+            );
+            assert!(
+                !eval
+                    .authorize_spiffe_principal(&op, action, &host_root, RequestContext::none())
+                    .unwrap()
+                    .allowed,
+                "host root must be denied {action:?}"
+            );
+        }
+
+        // Auditor and debugger get HardwareRead only; updater gets none of the new actions.
+        assert!(
+            eval.authorize_spiffe_principal(
+                &auditor,
+                Action::HardwareRead,
+                &node,
+                RequestContext::none()
+            )
+            .unwrap()
+            .allowed
+        );
+        assert!(
+            eval.authorize_spiffe_principal(
+                &debugger,
+                Action::HardwareRead,
+                &node,
+                RequestContext::none()
+            )
+            .unwrap()
+            .allowed
+        );
+        for action in [
+            Action::NodeConfigApply,
+            Action::PolicyBundleInstall,
+            Action::BreakGlassOverride,
+        ] {
+            let ctx = RequestContext::with_break_glass(300, 2, 2);
+            assert!(
+                !eval
+                    .authorize_spiffe_principal(&auditor, action, &node, ctx)
+                    .unwrap()
+                    .allowed
+            );
+            assert!(
+                !eval
+                    .authorize_spiffe_principal(&debugger, action, &node, ctx)
+                    .unwrap()
+                    .allowed
+            );
+            assert!(
+                !eval
+                    .authorize_spiffe_principal(&updater, action, &node, ctx)
+                    .unwrap()
+                    .allowed
+            );
+        }
+        assert!(
+            !eval
+                .authorize_spiffe_principal(
+                    &updater,
+                    Action::HardwareRead,
+                    &node,
+                    RequestContext::none()
+                )
+                .unwrap()
+                .allowed
+        );
+
+        // BreakGlassOverride quorum & TTL boundaries.
+        for (ttl, approvals, quorum, expected) in [
+            (300, 1, 1, false),
+            (300, 1, 2, false),
+            (0, 2, 2, false),
+            (-1, 2, 2, false),
+            (901, 2, 2, false),
+            (1, 2, 2, true),
+            (900, 2, 2, true),
+            (300, 2, 3, false),
+            (300, 3, 3, true),
+        ] {
+            let got = eval
+                .authorize_spiffe_principal(
+                    &op,
+                    Action::BreakGlassOverride,
+                    &node,
+                    RequestContext::with_break_glass(ttl, approvals, quorum),
+                )
+                .unwrap()
+                .allowed;
+            assert_eq!(
+                got, expected,
+                "BreakGlassOverride(ttl={ttl}, approvals={approvals}, quorum={quorum})"
+            );
+        }
+
+        // Dynamic policy via with_additional_policies cannot bypass 1-of-1 break-glass or host_root forbids.
+        let extended = eval
+            .with_additional_policies(
+                r#"permit(principal, action == Ibitus::Action::"BreakGlassOverride", resource is Ibitus::Node);"#,
+            )
+            .unwrap();
+        assert!(
+            !extended
+                .authorize_spiffe_principal(
+                    &op,
+                    Action::BreakGlassOverride,
+                    &node,
+                    RequestContext::with_break_glass(300, 1, 1),
+                )
+                .unwrap()
+                .allowed
+        );
+        assert!(
+            !extended
+                .authorize_spiffe_principal(
+                    &op,
+                    Action::BreakGlassOverride,
+                    &host_root,
+                    RequestContext::with_break_glass(300, 2, 2),
+                )
+                .unwrap()
+                .allowed
+        );
+        assert!(
+            !extended
+                .authorize_spiffe_principal(
+                    &foreign_op,
+                    Action::BreakGlassOverride,
+                    &node,
+                    RequestContext::with_break_glass(300, 2, 2),
+                )
+                .unwrap()
+                .allowed
+        );
     }
 }

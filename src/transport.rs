@@ -957,6 +957,30 @@ mod tests {
         ) -> Result<Response<ShutdownResponse>, Status> {
             Err(Status::unimplemented("unused"))
         }
+        async fn get_day0_seed_status(
+            &self,
+            _request: Request<crate::v0::GetDay0SeedStatusRequest>,
+        ) -> Result<Response<crate::v0::GetDay0SeedStatusResponse>, Status> {
+            Err(Status::unimplemented("unused"))
+        }
+        async fn diff_node_config(
+            &self,
+            _request: Request<crate::v0::DiffNodeConfigRequest>,
+        ) -> Result<Response<crate::v0::DiffNodeConfigResponse>, Status> {
+            Err(Status::unimplemented("unused"))
+        }
+        async fn apply_node_config(
+            &self,
+            _request: Request<crate::v0::ApplyNodeConfigRequest>,
+        ) -> Result<Response<crate::v0::ApplyNodeConfigResponse>, Status> {
+            Err(Status::unimplemented("unused"))
+        }
+        async fn install_policy_bundle(
+            &self,
+            _request: Request<crate::v0::InstallPolicyBundleRequest>,
+        ) -> Result<Response<crate::v0::InstallPolicyBundleResponse>, Status> {
+            Err(Status::unimplemented("unused"))
+        }
     }
 
     fn build_test_server_tls(
