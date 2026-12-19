@@ -118,7 +118,9 @@ if [[ -f Cargo.toml ]]; then
   cargo fmt --all -- --check
   if [[ "$REPO_ID" == "quatiara" ]]; then
     cargo check --no-default-features --locked
+    cargo check --no-default-features --features policy --locked
     cargo check --no-default-features --features grpc-transport --locked
+    cargo check --no-default-features --features client-transport --locked
     cargo clippy --workspace --all-targets --all-features -- -D warnings
   else
     cargo clippy --workspace --all-targets -- -D warnings
