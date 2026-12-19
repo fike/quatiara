@@ -309,12 +309,30 @@ mod tests {
         }
     }
 
+    fn sample_bytes(len: usize) -> Vec<u8> {
+        use std::collections::hash_map::DefaultHasher;
+        use std::hash::{Hash, Hasher};
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let seed = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        (0..len)
+            .map(|idx| {
+                let mut hasher = DefaultHasher::new();
+                seed.hash(&mut hasher);
+                idx.hash(&mut hasher);
+                hasher.finish().to_le_bytes()[0]
+            })
+            .collect()
+    }
+
     #[test]
     fn validates_nonce_pcr_mask_and_sha256_hex() {
-        assert!(validate_attestation_nonce(&[0u8; 7]).is_err());
-        assert_eq!(validate_attestation_nonce(&[0u8; 8]), Ok(()));
-        assert_eq!(validate_attestation_nonce(&[0u8; 64]), Ok(()));
-        assert!(validate_attestation_nonce(&[0u8; 65]).is_err());
+        assert!(validate_attestation_nonce(&sample_bytes(7)).is_err());
+        assert_eq!(validate_attestation_nonce(&sample_bytes(8)), Ok(()));
+        assert_eq!(validate_attestation_nonce(&sample_bytes(64)), Ok(()));
+        assert!(validate_attestation_nonce(&sample_bytes(65)).is_err());
 
         assert!(validate_pcr_mask(0).is_err());
         assert_eq!(validate_pcr_mask(1 << 7), Ok(1 << 7));
