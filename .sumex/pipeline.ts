@@ -55,14 +55,14 @@ export default definePipeline({
     step("clippy", {
       depends_on: ["check"],
       command: ["cargo", "clippy", "--workspace", "--all-targets", "--all-features", "--", "-D", "warnings"],
-      inputs: ["Cargo.toml", "Cargo.lock", "clippy.toml", "src/**/*.rs", "build.rs"],
+      inputs: ["Cargo.toml", "Cargo.lock", "clippy.toml", "build.rs", "proto/**/*.proto", "wit/**/*", "policy/**/*", "src/**/*.rs"],
       env_allowlist: ["CARGO_TARGET_DIR"],
       distiller: "cargo",
       resources: { vcpus: 4, memory_mb: 4096, timeout_ms: 180000 },
     }),
     step("fuzz-clippy", {
       command: ["cargo", "clippy", "--manifest-path", "fuzz/Cargo.toml", "--bins", "--", "-D", "warnings"],
-      inputs: ["Cargo.toml", "Cargo.lock", "fuzz/Cargo.toml", "fuzz/fuzz_targets/**/*.rs", "src/**/*.rs"],
+      inputs: ["Cargo.toml", "Cargo.lock", "build.rs", "proto/**/*.proto", "wit/**/*", "policy/**/*", "fuzz/Cargo.toml", "fuzz/Cargo.lock", "fuzz/fuzz_targets/**/*.rs", "src/**/*.rs"],
       env_allowlist: ["CARGO_TARGET_DIR"],
       distiller: "cargo",
       resources: { vcpus: 2, memory_mb: 2048, timeout_ms: 180000 },
@@ -70,7 +70,7 @@ export default definePipeline({
     step("rustdoc", {
       depends_on: ["check"],
       command: ["env", "RUSTDOCFLAGS=-D warnings", "cargo", "doc", "--workspace", "--all-features", "--no-deps"],
-      inputs: ["Cargo.toml", "Cargo.lock", "src/**/*.rs", "build.rs"],
+      inputs: ["Cargo.toml", "Cargo.lock", "build.rs", "proto/**/*.proto", "wit/**/*", "policy/**/*", "src/**/*.rs"],
       env_allowlist: ["CARGO_TARGET_DIR"],
       distiller: "cargo",
       resources: { vcpus: 2, memory_mb: 2048, timeout_ms: 180000 },
@@ -78,7 +78,7 @@ export default definePipeline({
     step("test-unit", {
       depends_on: ["check"],
       command: ["cargo", "test", "--workspace", "--all-features", "--locked"],
-      inputs: ["Cargo.toml", "Cargo.lock", "proto/**/*.proto", "wit/**/*", "policy/**/*", "src/**/*.rs"],
+      inputs: ["Cargo.toml", "Cargo.lock", "build.rs", "proto/**/*.proto", "wit/**/*", "policy/**/*", "src/**/*.rs"],
       env_allowlist: ["CARGO_TARGET_DIR"],
       flakiness: { retry_on_fail: true, max_retries: 1 },
       distiller: "cargo",
@@ -87,7 +87,7 @@ export default definePipeline({
     step("test-coverage", {
       depends_on: ["test-unit"],
       command: ["cargo", "llvm-cov", "--workspace", "--all-features", "--summary-only", "--fail-under-lines", "80"],
-      inputs: ["Cargo.toml", "Cargo.lock", "src/**/*.rs"],
+      inputs: ["Cargo.toml", "Cargo.lock", "build.rs", "proto/**/*.proto", "wit/**/*", "policy/**/*", "src/**/*.rs"],
       env_allowlist: ["CARGO_TARGET_DIR"],
       resources: { vcpus: 4, memory_mb: 4096, timeout_ms: 300000 },
     }),
@@ -216,7 +216,7 @@ export default definePipeline({
         "COSIGN_KEY",
         "COSIGN_PASSWORD",
       ],
-      command: ["./scripts/package-release.sh"],
+      command: ["./scripts/package-release.sh", "--offline"],
       inputs: [
         "Cargo.toml",
         "Cargo.lock",
@@ -275,7 +275,7 @@ export default definePipeline({
       depends_on: ["test-unit"],
       cache_policy: "disabled",
       command: ["cargo", "mutants", "--all-features", "--no-shuffle", "-j", "8", "--timeout", "30"],
-      inputs: ["Cargo.toml", "Cargo.lock", "policy/**/*", "src/**/*.rs"],
+      inputs: ["Cargo.toml", "Cargo.lock", "build.rs", "proto/**/*.proto", "wit/**/*", "policy/**/*", "src/**/*.rs"],
       env_allowlist: ["CARGO_TARGET_DIR"],
       resources: { vcpus: 8, memory_mb: 4096, timeout_ms: 300000 },
     }),
