@@ -7,16 +7,22 @@
 //! connect/handshake/RPC timeouts.
 
 use std::fmt;
+use std::io::Read;
 use std::net::Ipv6Addr;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use hyper_util::rt::TokioIo;
-use rustls::client::WebPkiServerVerifier;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::client::{
+    ResolvesClientCert, verify_server_cert_signed_by_trust_anchor, verify_server_name,
+};
+use rustls::crypto::{CryptoProvider, WebPkiSupportedAlgorithms, verify_tls13_signature};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
+use rustls::server::ParsedCertificate;
+use rustls::sign::CertifiedKey;
 use rustls::version::TLS13;
 use rustls::{ClientConfig, DigitallySignedStruct, Error as RustlsError, SignatureScheme};
 use thiserror::Error;
@@ -26,9 +32,15 @@ use tonic::transport::{Channel, Endpoint};
 use tower::service_fn;
 use x509_parser::extensions::GeneralName;
 use x509_parser::parse_x509_certificate;
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::spiffe::{SpiffeError, SpiffeId};
+
+/// Maximum accepted PEM credential file size read from disk (`1 MiB`).
+pub const MAX_PEM_FILE_BYTES: u64 = 1024 * 1024;
+
+/// Maximum Linux Unix Domain Socket `sun_path` length excluding the NUL terminator (`107` bytes).
+pub const MAX_UNIX_SOCKET_PATH_BYTES: usize = 107;
 
 /// Errors produced while parsing gateway endpoints, validating mTLS credentials, or connecting.
 #[derive(Debug, Error)]
@@ -67,16 +79,14 @@ pub enum GatewayEndpoint {
 impl GatewayEndpoint {
     /// Parses and strictly validates a `unix:///abs/path` or `https://host:port` endpoint URI.
     pub fn parse(raw: &str) -> Result<Self, TransportError> {
-        if raw
-            .bytes()
-            .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
-        {
+        if raw.chars().any(is_disallowed_endpoint_char) {
             return Err(TransportError::InvalidEndpoint(raw.to_owned()));
         }
 
         if let Some(path_str) = raw.strip_prefix("unix://") {
             if !path_str.starts_with('/')
                 || path_str.ends_with('/')
+                || path_str.len() > MAX_UNIX_SOCKET_PATH_BYTES
                 || path_str.contains('?')
                 || path_str.contains('#')
                 || path_str[1..]
@@ -150,7 +160,22 @@ impl GatewayEndpoint {
     }
 }
 
+fn is_disallowed_endpoint_char(c: char) -> bool {
+    c.is_control()
+        || c.is_whitespace()
+        || matches!(
+            c,
+            '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}'
+        )
+}
+
 fn parse_nonzero_port(port_str: &str, raw: &str) -> Result<u16, TransportError> {
+    if port_str.is_empty()
+        || port_str.starts_with('0')
+        || !port_str.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Err(TransportError::InvalidEndpoint(raw.to_owned()));
+    }
     let port = port_str
         .parse::<u16>()
         .map_err(|_| TransportError::InvalidEndpoint(raw.to_owned()))?;
@@ -177,6 +202,18 @@ pub struct TransportTimeouts {
     pub tls_handshake: Duration,
     /// Default per-RPC timeout enforced by the `tonic` channel.
     pub rpc: Duration,
+}
+
+impl TransportTimeouts {
+    /// Rejects zero-duration transport timeouts so callers never disable deadlines accidentally.
+    pub fn validate(&self) -> Result<(), TransportError> {
+        if self.connect.is_zero() || self.tls_handshake.is_zero() || self.rpc.is_zero() {
+            return Err(TransportError::Tls(
+                "transport timeouts must be non-zero".to_owned(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 impl Default for TransportTimeouts {
@@ -207,6 +244,39 @@ impl fmt::Debug for MtlsClientMaterials {
     }
 }
 
+fn read_bounded_pem_file(path: &Path, label: &str) -> Result<Vec<u8>, TransportError> {
+    let file = std::fs::File::open(path).map_err(|e| {
+        TransportError::Pem(format!("failed to read {label} '{}': {e}", path.display()))
+    })?;
+    let meta = file.metadata().map_err(|e| {
+        TransportError::Pem(format!("failed to stat {label} '{}': {e}", path.display()))
+    })?;
+    if !meta.file_type().is_file() {
+        return Err(TransportError::Pem(format!(
+            "{label} '{}' is not a regular file",
+            path.display()
+        )));
+    }
+    if meta.len() > MAX_PEM_FILE_BYTES {
+        return Err(TransportError::Pem(format!(
+            "{label} '{}' exceeds {MAX_PEM_FILE_BYTES} bytes",
+            path.display()
+        )));
+    }
+    let mut buf = Zeroizing::new(Vec::new());
+    let limit = MAX_PEM_FILE_BYTES.saturating_add(1);
+    file.take(limit).read_to_end(&mut buf).map_err(|e| {
+        TransportError::Pem(format!("failed to read {label} '{}': {e}", path.display()))
+    })?;
+    if u64::try_from(buf.len()).unwrap_or(u64::MAX) > MAX_PEM_FILE_BYTES {
+        return Err(TransportError::Pem(format!(
+            "{label} '{}' exceeds {MAX_PEM_FILE_BYTES} bytes",
+            path.display()
+        )));
+    }
+    Ok(std::mem::take(&mut *buf))
+}
+
 impl MtlsClientMaterials {
     /// Constructs owned mTLS client materials from raw PEM byte buffers.
     #[must_use]
@@ -218,27 +288,16 @@ impl MtlsClientMaterials {
         }
     }
 
-    /// Reads PEM-encoded CA bundle, client certificate chain, and private key from disk.
+    /// Reads PEM-encoded CA bundle, client certificate chain, and private key from disk
+    /// enforcing [`MAX_PEM_FILE_BYTES`] and regular-file checks.
     pub fn from_pem_files(
         ca_path: &Path,
         client_cert_path: &Path,
         client_key_path: &Path,
     ) -> Result<Self, TransportError> {
-        let ca_pem = std::fs::read(ca_path).map_err(|e| {
-            TransportError::Pem(format!("failed to read CA '{}': {e}", ca_path.display()))
-        })?;
-        let client_cert_pem = std::fs::read(client_cert_path).map_err(|e| {
-            TransportError::Pem(format!(
-                "failed to read client cert '{}': {e}",
-                client_cert_path.display()
-            ))
-        })?;
-        let client_key_pem = std::fs::read(client_key_path).map_err(|e| {
-            TransportError::Pem(format!(
-                "failed to read client key '{}': {e}",
-                client_key_path.display()
-            ))
-        })?;
+        let ca_pem = read_bounded_pem_file(ca_path, "CA")?;
+        let client_cert_pem = read_bounded_pem_file(client_cert_path, "client cert")?;
+        let client_key_pem = read_bounded_pem_file(client_key_path, "client key")?;
         Ok(Self::new(ca_pem, client_cert_pem, client_key_pem))
     }
 }
@@ -253,10 +312,17 @@ pub fn expected_oquenad_spiffe(trust_domain: &str) -> Result<SpiffeId, Transport
     ))?)
 }
 
-/// Extracts and validates the single `spiffe://` URI SAN from a DER-encoded X.509 certificate.
+/// Extracts and validates the single `spiffe://` URI SAN from a DER-encoded X.509 certificate,
+/// rejecting trailing DER bytes, extra URI SANs of any scheme (SPIFFE X.509-SVID §4.1), and
+/// non-lowercase `spiffe://` scheme variants.
 pub fn extract_single_spiffe_san(cert_der: &[u8]) -> Result<SpiffeId, TransportError> {
-    let (_, cert) = parse_x509_certificate(cert_der)
+    let (rem, cert) = parse_x509_certificate(cert_der)
         .map_err(|e| TransportError::Tls(format!("invalid X.509 certificate: {e}")))?;
+    if !rem.is_empty() {
+        return Err(TransportError::Tls(
+            "trailing bytes after X.509 DER certificate".to_owned(),
+        ));
+    }
 
     let san = cert
         .subject_alternative_name()
@@ -265,28 +331,158 @@ pub fn extract_single_spiffe_san(cert_der: &[u8]) -> Result<SpiffeId, TransportE
             TransportError::Tls("server certificate missing SubjectAlternativeName".to_owned())
         })?;
 
-    let mut spiffe_uris = san.value.general_names.iter().filter_map(|gn| match gn {
-        GeneralName::URI(uri) if uri.starts_with("spiffe://") => Some(*uri),
+    let mut uri_sans = san.value.general_names.iter().filter_map(|gn| match gn {
+        GeneralName::URI(uri) => Some(*uri),
         _ => None,
     });
 
-    let first = spiffe_uris.next().ok_or_else(|| {
+    let first = uri_sans.next().ok_or_else(|| {
         TransportError::Tls("server certificate contains no spiffe:// URI SAN".to_owned())
     })?;
 
-    if spiffe_uris.next().is_some() {
+    if uri_sans.next().is_some() {
         return Err(TransportError::Tls(
-            "server certificate contains multiple spiffe:// URI SANs".to_owned(),
+            "server certificate must contain exactly one URI SAN (SPIFFE X.509-SVID §4.1)"
+                .to_owned(),
+        ));
+    }
+
+    if !first.starts_with("spiffe://") {
+        return Err(TransportError::Tls(
+            "server certificate URI SAN must use lowercase 'spiffe://' scheme".to_owned(),
         ));
     }
 
     Ok(SpiffeId::parse(first)?)
 }
 
+/// Server certificate verification mode enforced by the client TLS verifier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServerVerificationMode {
+    /// Verify both WebPKI DNS/IP SAN (`server_name`) and exact single SPIFFE URI SAN.
+    WebPkiAndSpiffe,
+    /// Verify CA chain, validity, and exact single SPIFFE URI SAN without requiring DNS/IP SANs
+    /// (pure SPIRE X.509-SVID).
+    SpiffeOnly,
+}
+
+/// Options controlling post-quantum key exchange and server certificate verification policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClientTlsOptions {
+    /// Restrict TLS 1.3 key exchange strictly to hybrid Post-Quantum ML-KEM groups
+    /// (`X25519MLKEM768`, `SECP256R1MLKEM768`).
+    pub require_pq: bool,
+    /// Server certificate verification mode.
+    pub server_verification: ServerVerificationMode,
+}
+
+impl Default for ClientTlsOptions {
+    fn default() -> Self {
+        Self {
+            require_pq: true,
+            server_verification: ServerVerificationMode::WebPkiAndSpiffe,
+        }
+    }
+}
+
+/// Reloadable client certificate resolver allowing long-lived clients to rotate X.509-SVIDs
+/// atomically without reconnecting or dropping active credentials on invalid reloads.
+#[derive(Debug)]
+pub struct ReloadableClientCertResolver {
+    provider: Arc<CryptoProvider>,
+    active: RwLock<Arc<CertifiedKey>>,
+}
+
+impl ReloadableClientCertResolver {
+    /// Constructs a resolver initialized with validated PEM certificate chain and private key.
+    pub fn from_pem(
+        provider: Arc<CryptoProvider>,
+        client_cert_pem: &[u8],
+        client_key_pem: &[u8],
+    ) -> Result<Self, TransportError> {
+        let key = load_certified_key(&provider, client_cert_pem, client_key_pem)?;
+        Ok(Self {
+            provider,
+            active: RwLock::new(Arc::new(key)),
+        })
+    }
+
+    /// Validates and atomically replaces the active client X.509-SVID from PEM buffers.
+    pub fn reload_pem(
+        &self,
+        client_cert_pem: &[u8],
+        client_key_pem: &[u8],
+    ) -> Result<(), TransportError> {
+        let next = load_certified_key(&self.provider, client_cert_pem, client_key_pem)?;
+        let mut guard = self
+            .active
+            .write()
+            .map_err(|_| TransportError::Tls("client cert resolver lock poisoned".to_owned()))?;
+        *guard = Arc::new(next);
+        Ok(())
+    }
+
+    /// Validates and atomically replaces the active client X.509-SVID from bounded PEM files.
+    pub fn reload_pem_files(
+        &self,
+        client_cert_path: &Path,
+        client_key_path: &Path,
+    ) -> Result<(), TransportError> {
+        let cert_pem = read_bounded_pem_file(client_cert_path, "client cert")?;
+        let key_pem = Zeroizing::new(read_bounded_pem_file(client_key_path, "client key")?);
+        self.reload_pem(&cert_pem, &key_pem)
+    }
+}
+
+impl ResolvesClientCert for ReloadableClientCertResolver {
+    fn resolve(
+        &self,
+        _root_hint_subjects: &[&[u8]],
+        _sigschemes: &[SignatureScheme],
+    ) -> Option<Arc<CertifiedKey>> {
+        self.active.read().ok().map(|guard| Arc::clone(&guard))
+    }
+
+    fn has_certs(&self) -> bool {
+        true
+    }
+}
+
+fn load_certified_key(
+    provider: &CryptoProvider,
+    client_cert_pem: &[u8],
+    client_key_pem: &[u8],
+) -> Result<CertifiedKey, TransportError> {
+    let client_certs = CertificateDer::pem_slice_iter(client_cert_pem)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| TransportError::Pem(e.to_string()))?;
+    if client_certs.is_empty() {
+        return Err(TransportError::Pem(
+            "client certificate bundle contains no valid certificates".to_owned(),
+        ));
+    }
+
+    let client_key = Zeroizing::new(
+        PrivateKeyDer::from_pem_slice(client_key_pem)
+            .map_err(|e| TransportError::Pem(e.to_string()))?,
+    );
+    let signing_key = provider
+        .key_provider
+        .load_private_key(client_key.clone_key())
+        .map_err(|e| TransportError::Tls(format!("invalid client private key: {e}")))?;
+    let certified = CertifiedKey::new(client_certs, signing_key);
+    certified
+        .keys_match()
+        .map_err(|e| TransportError::Tls(format!("client certificate/key mismatch: {e}")))?;
+    Ok(certified)
+}
+
 #[derive(Debug)]
 struct SpiffeServerCertVerifier {
-    inner: Arc<WebPkiServerVerifier>,
+    roots: Arc<rustls::RootCertStore>,
+    supported_algs: WebPkiSupportedAlgorithms,
     expected_spiffe: SpiffeId,
+    mode: ServerVerificationMode,
 }
 
 impl ServerCertVerifier for SpiffeServerCertVerifier {
@@ -295,16 +491,20 @@ impl ServerCertVerifier for SpiffeServerCertVerifier {
         end_entity: &CertificateDer<'_>,
         intermediates: &[CertificateDer<'_>],
         server_name: &ServerName<'_>,
-        ocsp_response: &[u8],
+        _ocsp_response: &[u8],
         now: UnixTime,
     ) -> Result<ServerCertVerified, RustlsError> {
-        let verified = self.inner.verify_server_cert(
-            end_entity,
+        let parsed = ParsedCertificate::try_from(end_entity)?;
+        verify_server_cert_signed_by_trust_anchor(
+            &parsed,
+            &self.roots,
             intermediates,
-            server_name,
-            ocsp_response,
             now,
+            self.supported_algs.all,
         )?;
+        if self.mode == ServerVerificationMode::WebPkiAndSpiffe {
+            verify_server_name(&parsed, server_name)?;
+        }
         let actual = extract_single_spiffe_san(end_entity.as_ref())
             .map_err(|e| RustlsError::General(e.to_string()))?;
         if actual != self.expected_spiffe {
@@ -313,7 +513,7 @@ impl ServerCertVerifier for SpiffeServerCertVerifier {
                 self.expected_spiffe
             )));
         }
-        Ok(verified)
+        Ok(ServerCertVerified::assertion())
     }
 
     fn verify_tls12_signature(
@@ -333,22 +533,33 @@ impl ServerCertVerifier for SpiffeServerCertVerifier {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, RustlsError> {
-        self.inner.verify_tls13_signature(message, cert, dss)
+        verify_tls13_signature(message, cert, dss, &self.supported_algs)
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.inner.supported_verify_schemes()
+        self.supported_algs.supported_schemes()
     }
 }
 
-/// Builds a TLS 1.3-only `rustls::ClientConfig` configured for post-quantum `aws-lc-rs`,
-/// mandatory `h2` ALPN, non-empty CA/client PEM validation, and server SPIFFE SAN pinning.
-pub fn build_mtls_client_config(
+fn build_crypto_provider(require_pq: bool) -> Arc<CryptoProvider> {
+    let mut provider = rustls::crypto::aws_lc_rs::default_provider();
+    if require_pq {
+        provider.kx_groups = vec![
+            rustls::crypto::aws_lc_rs::kx_group::X25519MLKEM768,
+            rustls::crypto::aws_lc_rs::kx_group::SECP256R1MLKEM768,
+        ];
+    }
+    Arc::new(provider)
+}
+
+/// Builds a TLS 1.3-only `rustls::ClientConfig` returning a [`ReloadableClientCertResolver`]
+/// handle for zero-downtime X.509-SVID rotation. Does not install a global crypto provider.
+pub fn build_mtls_client_config_reloadable(
     materials: &MtlsClientMaterials,
     expected_server_spiffe: &SpiffeId,
-) -> Result<Arc<ClientConfig>, TransportError> {
-    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    options: ClientTlsOptions,
+) -> Result<(Arc<ClientConfig>, Arc<ReloadableClientCertResolver>), TransportError> {
+    let provider = build_crypto_provider(options.require_pq);
 
     let mut roots = rustls::RootCertStore::empty();
     for item in CertificateDer::pem_slice_iter(&materials.ca_pem) {
@@ -363,54 +574,85 @@ pub fn build_mtls_client_config(
         ));
     }
 
-    let webpki_verifier =
-        WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider.clone())
-            .build()
-            .map_err(|e| TransportError::Tls(e.to_string()))?;
     let spiffe_verifier = Arc::new(SpiffeServerCertVerifier {
-        inner: webpki_verifier,
+        roots: Arc::new(roots),
+        supported_algs: provider.signature_verification_algorithms,
         expected_spiffe: expected_server_spiffe.clone(),
+        mode: options.server_verification,
     });
 
-    let client_certs = CertificateDer::pem_slice_iter(&materials.client_cert_pem)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| TransportError::Pem(e.to_string()))?;
-    if client_certs.is_empty() {
-        return Err(TransportError::Pem(
-            "client certificate bundle contains no valid certificates".to_owned(),
-        ));
-    }
-
-    let client_key = PrivateKeyDer::from_pem_slice(&materials.client_key_pem)
-        .map_err(|e| TransportError::Pem(e.to_string()))?;
+    let resolver = Arc::new(ReloadableClientCertResolver::from_pem(
+        Arc::clone(&provider),
+        &materials.client_cert_pem,
+        &materials.client_key_pem,
+    )?);
 
     let mut cfg = ClientConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&TLS13])
         .map_err(|e| TransportError::Tls(e.to_string()))?
         .dangerous()
         .with_custom_certificate_verifier(spiffe_verifier)
-        .with_client_auth_cert(client_certs, client_key)
-        .map_err(|e| TransportError::Tls(e.to_string()))?;
+        .with_client_cert_resolver(Arc::clone(&resolver) as Arc<dyn ResolvesClientCert>);
     cfg.alpn_protocols = vec![b"h2".to_vec()];
 
-    Ok(Arc::new(cfg))
+    Ok((Arc::new(cfg), resolver))
+}
+
+/// Builds a TLS 1.3-only `rustls::ClientConfig` enforcing WebPKI + SPIFFE SAN pinning and
+/// optionally restricting key exchange strictly to hybrid Post-Quantum ML-KEM groups.
+pub fn build_mtls_client_config_with_options(
+    materials: &MtlsClientMaterials,
+    expected_server_spiffe: &SpiffeId,
+    require_pq: bool,
+) -> Result<Arc<ClientConfig>, TransportError> {
+    let (cfg, _) = build_mtls_client_config_reloadable(
+        materials,
+        expected_server_spiffe,
+        ClientTlsOptions {
+            require_pq,
+            server_verification: ServerVerificationMode::WebPkiAndSpiffe,
+        },
+    )?;
+    Ok(cfg)
+}
+
+/// Builds a strict PQ-TLS 1.3 `rustls::ClientConfig` (`require_pq = true`), mandatory `h2` ALPN,
+/// non-empty CA/client PEM validation, and server WebPKI + SPIFFE SAN pinning.
+pub fn build_mtls_client_config(
+    materials: &MtlsClientMaterials,
+    expected_server_spiffe: &SpiffeId,
+) -> Result<Arc<ClientConfig>, TransportError> {
+    build_mtls_client_config_with_options(materials, expected_server_spiffe, true)
+}
+
+/// Shared helper building a strict PQ-TLS 1.3 client configuration pinned to
+/// `spiffe://<trust_domain>/system/oquenad`.
+pub fn build_oquenad_client_config(
+    materials: &MtlsClientMaterials,
+    trust_domain: &str,
+) -> Result<Arc<ClientConfig>, TransportError> {
+    let expected = expected_oquenad_spiffe(trust_domain)?;
+    build_mtls_client_config(materials, &expected)
 }
 
 /// Connects an mTLS HTTP/2 `tonic::transport::Channel` to `endpoint` enforcing `sni_override`
-/// (or endpoint-derived SNI), TLS 1.3 handshake deadline, `h2` ALPN, and per-RPC timeout.
+/// (or endpoint-derived SNI), non-zero connect/handshake/RPC timeouts, UDS symlink rejection, and
+/// `h2` ALPN negotiation.
 pub async fn connect_mtls_channel(
     endpoint: &GatewayEndpoint,
     client_tls: Arc<ClientConfig>,
     sni_override: Option<&str>,
     timeouts: TransportTimeouts,
 ) -> Result<Channel, TransportError> {
+    timeouts.validate()?;
     let sni_host = sni_override.unwrap_or_else(|| endpoint.default_sni());
     let sni = ServerName::try_from(sni_host.to_owned())
         .map_err(|e| TransportError::Tls(format!("invalid TLS SNI '{sni_host}': {e}")))?;
     let connector = TlsConnector::from(client_tls);
 
+    let total_connect_timeout = timeouts.connect.saturating_add(timeouts.tls_handshake);
     let tonic_endpoint = Endpoint::from_shared(endpoint.endpoint_uri())?
-        .connect_timeout(timeouts.connect)
+        .connect_timeout(total_connect_timeout)
         .timeout(timeouts.rpc);
 
     let channel = match endpoint {
@@ -422,6 +664,14 @@ pub async fn connect_mtls_channel(
                     let connector = connector.clone();
                     let sni = sni.clone();
                     async move {
+                        let check_path = path.clone();
+                        tokio::task::spawn_blocking(move || {
+                            ensure_uds_target_not_symlink(&check_path)
+                        })
+                        .await
+                        .map_err(|e| {
+                            std::io::Error::other(format!("UDS path validation join error: {e}"))
+                        })??;
                         let raw =
                             tokio::time::timeout(timeouts.connect, UnixStream::connect(&path))
                                 .await
@@ -486,6 +736,28 @@ pub async fn connect_mtls_channel(
     };
 
     Ok(channel)
+}
+
+fn ensure_uds_target_not_symlink(path: &Path) -> Result<(), std::io::Error> {
+    let meta = std::fs::symlink_metadata(path)?;
+    let ft = meta.file_type();
+    if ft.is_symlink() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "refusing symlink or non-socket UDS path",
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileTypeExt;
+        if !ft.is_socket() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "refusing symlink or non-socket UDS path",
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn verify_h2_alpn(negotiated: Option<&[u8]>) -> Result<(), std::io::Error> {
@@ -693,7 +965,21 @@ mod tests {
         key_pem: &[u8],
         with_h2_alpn: bool,
     ) -> Arc<ServerConfig> {
-        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        build_test_server_tls_with_pq(ca_pem, cert_pem, key_pem, with_h2_alpn, false)
+    }
+
+    fn build_test_server_tls_with_pq(
+        ca_pem: &[u8],
+        cert_pem: &[u8],
+        key_pem: &[u8],
+        with_h2_alpn: bool,
+        classical_only: bool,
+    ) -> Arc<ServerConfig> {
+        let mut base = rustls::crypto::aws_lc_rs::default_provider();
+        if classical_only {
+            base.kx_groups = vec![rustls::crypto::aws_lc_rs::kx_group::X25519];
+        }
+        let provider = Arc::new(base);
         let mut roots = rustls::RootCertStore::empty();
         for cert in CertificateDer::pem_slice_iter(ca_pem) {
             roots.add(cert.unwrap()).unwrap();
@@ -784,6 +1070,7 @@ mod tests {
         assert_eq!(ipv6.tcp_connect_addr().as_deref(), Some("[::1]:7443"));
         assert_eq!(ipv6.endpoint_uri(), "https://[::1]:7443");
 
+        let too_long_unix = format!("unix:///{}", "a".repeat(MAX_UNIX_SOCKET_PATH_BYTES));
         for bad in [
             "",
             "http://localhost:7443",
@@ -793,6 +1080,8 @@ mod tests {
             "https://:7443",
             "https://host",
             "https://host:0",
+            "https://host:+7443",
+            "https://host:007443",
             "https://host:99999",
             "https://host:7443/extra",
             "https://host:7443//",
@@ -802,6 +1091,8 @@ mod tests {
             "https://a:b:7443",
             "https://host]:7443",
             "https://bad host:7443",
+            "https://host\u{202e}:7443",
+            "https://host\u{00a0}:7443",
             "unix://rel/sock",
             "unix:///",
             "unix:///run/ibitus/",
@@ -812,6 +1103,7 @@ mod tests {
             "unix:///run/ibitus/bad sock",
             "unix:///run/ibitus/bad\x07",
             "https://host:7443\n",
+            too_long_unix.as_str(),
         ] {
             assert!(
                 matches!(
@@ -876,9 +1168,9 @@ mod tests {
             Err(TransportError::Pem(_))
         ));
 
-        // Direct PEM file loader test.
-        let tmp = std::env::temp_dir().join(format!("quatiara-transport-{}", std::process::id()));
-        std::fs::create_dir_all(&tmp).unwrap();
+        // Direct PEM file loader test using isolated tempdir + bounded file check.
+        let tmp_dir = tempfile::tempdir().unwrap();
+        let tmp = tmp_dir.path();
         let ca_p = tmp.join("ca.pem");
         let cert_p = tmp.join("cert.pem");
         let key_p = tmp.join("key.pem");
@@ -886,14 +1178,23 @@ mod tests {
         std::fs::write(&cert_p, &cli_cert).unwrap();
         std::fs::write(&key_p, &cli_key).unwrap();
         let loaded = MtlsClientMaterials::from_pem_files(&ca_p, &cert_p, &key_p).unwrap();
-        assert!(build_mtls_client_config(&loaded, &expected).is_ok());
+        assert!(build_oquenad_client_config(&loaded, "ibitus.internal").is_ok());
+        assert!(build_oquenad_client_config(&loaded, "bad/domain").is_err());
         assert!(
             MtlsClientMaterials::from_pem_files(&tmp.join("missing"), &cert_p, &key_p).is_err()
         );
-        let _ = std::fs::remove_dir_all(&tmp);
+        let oversized = tmp.join("oversized.pem");
+        std::fs::write(&oversized, vec![b'A'; (MAX_PEM_FILE_BYTES as usize) + 1]).unwrap();
+        assert!(matches!(
+            MtlsClientMaterials::from_pem_files(&oversized, &cert_p, &key_p),
+            Err(TransportError::Pem(_))
+        ));
 
-        // SPIFFE SAN extraction edge cases.
+        // SPIFFE SAN extraction edge cases (SPIFFE X.509-SVID §4.1 strict single URI SAN + DER EOF).
         assert_eq!(extract_single_spiffe_san(&srv_der).unwrap(), expected);
+        let mut trailing = srv_der.clone();
+        trailing.push(0x00);
+        assert!(extract_single_spiffe_san(&trailing).is_err());
         let (_, _, mixed_uri_der) = pki.issue_server(
             &[
                 "https://node-01.internal/metadata",
@@ -902,7 +1203,13 @@ mod tests {
             &["localhost"],
             &[],
         );
-        assert_eq!(extract_single_spiffe_san(&mixed_uri_der).unwrap(), expected);
+        assert!(extract_single_spiffe_san(&mixed_uri_der).is_err());
+        let (_, _, upper_spiffe_der) = pki.issue_server(
+            &["SPIFFE://ibitus.internal/system/oquenad"],
+            &["localhost"],
+            &[],
+        );
+        assert!(extract_single_spiffe_san(&upper_spiffe_der).is_err());
         assert!(extract_single_spiffe_san(b"not-der").is_err());
         let (_, _, no_spiffe_der) = pki.issue_server(&[], &["localhost"], &[]);
         assert!(extract_single_spiffe_san(&no_spiffe_der).is_err());
@@ -947,12 +1254,25 @@ mod tests {
         assert_eq!(info.node_id, "node-test-01");
         handle.abort();
 
-        // 2. Valid UDS connection.
-        let uds_dir = std::env::temp_dir().join(format!("quatiara-uds-{}", std::process::id()));
-        std::fs::create_dir_all(&uds_dir).unwrap();
+        // 2. Valid UDS connection (isolated tempdir) + reject symlink UDS path.
+        let uds_tmp = tempfile::tempdir().unwrap();
+        let uds_dir = uds_tmp.path();
         let sock_path = uds_dir.join("oquenad.sock");
-        let _ = std::fs::remove_file(&sock_path);
         let uds_listener = UnixListener::bind(&sock_path).unwrap();
+        let sym_sock = uds_dir.join("sym.sock");
+        std::os::unix::fs::symlink(&sock_path, &sym_sock).unwrap();
+        let sym_ep = GatewayEndpoint::parse(&format!("unix://{}", sym_sock.display())).unwrap();
+        assert!(
+            connect_mtls_channel(
+                &sym_ep,
+                client_tls.clone(),
+                None,
+                TransportTimeouts::default(),
+            )
+            .await
+            .is_err(),
+            "must reject symlink UDS path"
+        );
         let acceptor = TlsAcceptor::from(srv_tls);
         let (tx, rx) = mpsc::channel(8);
         let uds_accept = tokio::spawn(async move {
@@ -991,7 +1311,6 @@ mod tests {
         assert_eq!(info.node_id, "node-test-01");
         uds_accept.abort();
         uds_srv.abort();
-        let _ = std::fs::remove_dir_all(&uds_dir);
 
         // 3. Reject wrong server SPIFFE SAN (e.g. workload/other or foreign trust domain).
         for wrong_uri in [
@@ -1088,5 +1407,133 @@ mod tests {
             "unexpected timeout message: {err:?}"
         );
         slow_handle.abort();
+    }
+
+    #[tokio::test]
+    async fn enforces_pq_strictness_spiffe_only_mode_timeout_validation_and_cert_reload() {
+        let pki = TestPki::new();
+        let (srv_cert, srv_key, _) = pki.issue_server(
+            &["spiffe://ibitus.internal/system/oquenad"],
+            &["localhost"],
+            &[IpAddr::V4(Ipv4Addr::LOCALHOST)],
+        );
+        let (pure_cert, pure_key, _) =
+            pki.issue_server(&["spiffe://ibitus.internal/system/oquenad"], &[], &[]);
+        let (cli_cert1, cli_key1) = pki.issue_client("spiffe://ibitus.internal/role/operator/one");
+        let (cli_cert2, cli_key2) = pki.issue_client("spiffe://ibitus.internal/role/operator/two");
+        let expected = expected_oquenad_spiffe("ibitus.internal").unwrap();
+        let mats = MtlsClientMaterials::new(pki.ca_pem.clone(), cli_cert1.clone(), cli_key1);
+
+        // Zero timeout rejected fail-closed.
+        let dummy_ep = GatewayEndpoint::parse("https://127.0.0.1:7443").unwrap();
+        let pq_tls = build_mtls_client_config(&mats, &expected).unwrap();
+        assert!(
+            connect_mtls_channel(
+                &dummy_ep,
+                pq_tls.clone(),
+                None,
+                TransportTimeouts {
+                    connect: Duration::ZERO,
+                    ..TransportTimeouts::default()
+                },
+            )
+            .await
+            .is_err()
+        );
+
+        // require_pq=true rejects classical-only TLS 1.3 server; require_pq=false allows it.
+        let classical_srv =
+            build_test_server_tls_with_pq(&pki.ca_pem, &srv_cert, &srv_key, true, true);
+        let (cl_port, cl_handle) = spawn_tcp_node_server(classical_srv, Duration::ZERO).await;
+        let cl_ep = GatewayEndpoint::parse(&format!("https://127.0.0.1:{cl_port}")).unwrap();
+        assert!(
+            connect_mtls_channel(&cl_ep, pq_tls, None, TransportTimeouts::default())
+                .await
+                .is_err()
+        );
+        let compat_tls = build_mtls_client_config_with_options(&mats, &expected, false).unwrap();
+        let ch = connect_mtls_channel(&cl_ep, compat_tls, None, TransportTimeouts::default())
+            .await
+            .expect("require_pq=false permits classical TLS 1.3");
+        assert_eq!(
+            NodeServiceClient::new(ch)
+                .get_node_info(GetNodeInfoRequest {})
+                .await
+                .unwrap()
+                .into_inner()
+                .node_id,
+            "node-test-01"
+        );
+        cl_handle.abort();
+
+        // Pure SPIRE X.509-SVID (no DNS/IP SANs) fails WebPkiAndSpiffe and passes SpiffeOnly.
+        let pure_srv = build_test_server_tls(&pki.ca_pem, &pure_cert, &pure_key, true);
+        let (pure_port, pure_handle) = spawn_tcp_node_server(pure_srv, Duration::ZERO).await;
+        let pure_ep = GatewayEndpoint::parse(&format!("https://127.0.0.1:{pure_port}")).unwrap();
+        let webpki_tls = build_mtls_client_config(&mats, &expected).unwrap();
+        assert!(
+            connect_mtls_channel(&pure_ep, webpki_tls, None, TransportTimeouts::default())
+                .await
+                .is_err()
+        );
+
+        let (spiffe_only_tls, resolver) = build_mtls_client_config_reloadable(
+            &mats,
+            &expected,
+            ClientTlsOptions {
+                require_pq: true,
+                server_verification: ServerVerificationMode::SpiffeOnly,
+            },
+        )
+        .unwrap();
+        let ch_pure = connect_mtls_channel(
+            &pure_ep,
+            spiffe_only_tls.clone(),
+            None,
+            TransportTimeouts::default(),
+        )
+        .await
+        .expect("SpiffeOnly accepts pure URI-SAN SVID");
+        assert_eq!(
+            NodeServiceClient::new(ch_pure)
+                .get_node_info(GetNodeInfoRequest {})
+                .await
+                .unwrap()
+                .into_inner()
+                .node_id,
+            "node-test-01"
+        );
+
+        // ReloadableClientCertResolver rejects mismatched cert/key without overwriting active cert,
+        // and accepts hot reload via both PEM buffers and files.
+        assert!(resolver.reload_pem(&cli_cert1, &cli_key2).is_err());
+        assert!(resolver.reload_pem(&cli_cert2, &cli_key2).is_ok());
+        let tmp = tempfile::tempdir().unwrap();
+        let c2 = tmp.path().join("cli2.pem");
+        let k2 = tmp.path().join("cli2.key");
+        std::fs::write(&c2, &cli_cert2).unwrap();
+        std::fs::write(&k2, &cli_key2).unwrap();
+        assert!(resolver.reload_pem_files(&c2, &k2).is_ok());
+        assert!(resolver.has_certs());
+        let resolved = resolver.resolve(&[], &[]).expect("active cert present");
+        assert_eq!(resolved.cert.len(), 1);
+        let ch_rotated = connect_mtls_channel(
+            &pure_ep,
+            spiffe_only_tls,
+            None,
+            TransportTimeouts::default(),
+        )
+        .await
+        .expect("connect succeeds with rotated client cert");
+        assert_eq!(
+            NodeServiceClient::new(ch_rotated)
+                .get_node_info(GetNodeInfoRequest {})
+                .await
+                .unwrap()
+                .into_inner()
+                .node_id,
+            "node-test-01"
+        );
+        pure_handle.abort();
     }
 }
