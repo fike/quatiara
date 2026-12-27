@@ -19,3 +19,4 @@
 - [ADR-0005: Encrypted State Partition & tecus WAL](adr/ADR-0005-encrypted-state-partition-storage-and-tecus-wal.md)
 - [ADR-0006: MicroVM Guest Init & Snapshot Safety](adr/ADR-0006-microvm-guest-init-and-snapshot-safety.md)
 - [ADR-0007: Static Website, mdBook Portal & Tech Writer](adr/ADR-0007-static-website-mdbook-and-tech-writer.md)
+- [ADR-0008: v0.2.0 Contracts, Dynamic Policy & Debug Sessions](adr/ADR-0008-v020-contracts-dynamic-policy-and-debug-sessions.md)

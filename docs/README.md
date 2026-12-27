@@ -20,3 +20,4 @@ Full index in [`adr/README.md`](./adr/README.md):
 - [ADR-0005: Encrypted State Partition, Storage Contract, and `tecus` Durable WAL](./adr/ADR-0005-encrypted-state-partition-storage-and-tecus-wal.md)
 - [ADR-0006: MicroVM Guest Init Agent and Snapshot Integrity Guardrails](./adr/ADR-0006-microvm-guest-init-and-snapshot-safety.md)
 - [ADR-0007: Static Website, Zero-Duplication `mdBook` Portal, and Tech Writer Harness](./adr/ADR-0007-static-website-mdbook-and-tech-writer.md)
+- [ADR-0008: `v0.2.0` Contracts, Dynamic Policy Bundles, and Debug Sessions](./adr/ADR-0008-v020-contracts-dynamic-policy-and-debug-sessions.md)
