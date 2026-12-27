@@ -26,9 +26,9 @@ IbitusOS spans four coordinated repositories (`quatiara`, `ibitus-os`, `monangar
    - Companion repositories (`quatiara`, `monangar`, `boasaba`) maintain concise README/doc hubs linking back to the unified documentation portal (`https://fike.github.io/ibitus-os/docs/`) alongside repository-scoped `tech-writer` harnesses.
 2. **Zero-Duplication `mdBook` Documentation (`docs/SUMMARY.md` + `site/mdbook/`):**
    - `site/mdbook/book.toml` sets `src = "../../docs"` so `docs/` serves both GitHub browsing and the compiled `/docs/` portal using shared theme overrides (`ibitus-book.{css,js}`).
-3. **Deterministic Assembly & GitHub Pages Workflow (`scripts/build-site.sh` + `.github/workflows/docs.yml`):**
+3. **Deterministic Assembly & GitHub Pages Publishing (`scripts/build-site.sh` + Sumex `publish-gh-pages`):**
    - `scripts/build-site.sh` cleans `.site-dist/`, copies static assets, builds `mdbook`, stamps deterministic content hashes onto CSS/JS links across HTML files, validates required outputs, and verifies every local link across `docs/` and `.site-dist/`.
-   - `.github/workflows/docs.yml` validates builds on pull requests and publishes to `gh-pages` only on `v*` release tags or `workflow_dispatch`.
+   - **Amendment (2026-12-20 — Sumex CI Cutover):** `.github/workflows/docs.yml` was retired after migrating build validation and `gh-pages` publishing to Sumex (`publish-gh-pages` scheduled on Pool A).
 4. **Cross-Repo Tech Writer Harness & Empirical Truth Rules (`PRODUCT.md`, `DESIGN.md`, `.agents/`):**
    - Repository-tailored `tech-writer` subagents and `tech-writer-docs` skills across `ibitus-os`, `quatiara`, `monangar`, and `boasaba` enforce factual separation between verified PoC-1 implementations (`ipisd`, `oquenad`, `tecus`, `ibctl`, `quatiara`, `monangar` PoC-1, `boasaba` mapper) and planned Phase 2–4 Cotes (`arond`, `ocad`, `pisand`, `raicus`, `asoium`, `maiand`, `pisasud`).
 

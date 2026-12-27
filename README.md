@@ -37,8 +37,8 @@ Quatiara enforces a strict boundary between sovereign IbitusOS nodes and externa
 
 ## Verification & Quality Gates
 
-- **Statement coverage:** `95.17%` lines (`cargo-llvm-cov`)
-- **Mutation testing:** `43` tested, `0` missed (`cargo-mutants`)
+- **Statement coverage:** `95.88%` lines (`cargo llvm-cov --workspace --all-features`)
+- **Mutation testing:** `161/172` viable caught (`11` surviving, `41` unviable — full `cargo mutants --all-features` audit tracked for `v0.3.0`)
 - **AppSec scan:** `0` findings (`uirapia scan .`)
 
 ```bash
