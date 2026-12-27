@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-27
+
+### Added
+
+- **v0.2.0 Contracts, ADRs & Shared Field-Bound Validators (`#25`, `#26`)**: Added Protobuf/gRPC, Cedar policy, and ADR contracts for Day-0 seed, `NodeConfig`, `WatchEvents`, hardware/telemetry health, and signed policy/break-glass overrides, closed remaining v0.2.0 contract gaps, and introduced shared field-bound validators.
+- **Sumex CI Cutover & Fuzzing (`#23`, `#28`, `#29`, `#30`)**: Enabled `client-transport` fuzzing and verification parity, added release packaging, SARIF upload, and Scorecard scripts for Sumex Stage 1, added `proto`/`wit`/`policy` inputs for `fuzz-clippy` with offline release packaging, and retired the redundant GitHub Actions `ci.yml` after Sumex CI cutover.
+
+### Fixed
+
+- **Post-Quantum mTLS Transport & Cedar Policy Hardening (`#22`)**: Hardened post-quantum mTLS transport, enforced pure SPIFFE SVIDs, reloadable certificates, SAN/DER verification, and UDS checks, and pinned immutable Cedar `forbid` rules with role and trust-domain binding.
+- **Release Signing Order (`#23`)**: Updated release publishing to sign with Cosign before uploading assets.
+
+### Changed
+
+- **Architecture Documentation & Harness Sync**: Synced 10-crate taxonomy, diagrams, Horizon 2 Framekernel guide, portal links, and `tech-writer` harness.
+
 ## [0.1.0] - 2026-12-18
 
 ### Added
