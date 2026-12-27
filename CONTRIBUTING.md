@@ -30,7 +30,7 @@ Run the unified verification and pre-release scripts:
 ./scripts/verify.sh --strict
 
 # Pre-release parity gate (adds >=80% coverage, workflow SHA/injection audit, DCO history, links, SARIF/SBOM):
-./scripts/release-check.sh --tag v0.1.0
+./scripts/release-check.sh --tag v0.2.0
 
 # Deep scheduled mutation check (0 surviving mutants):
 cargo mutants --no-shuffle -j 8 --timeout 30

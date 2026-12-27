@@ -10,9 +10,9 @@ yanked = "deny"
 unmaintained = "all"
 unsound = "all"
 ignore = [
-    # Transitive-only via optional `policy` feature (`cedar-policy-core 4.16.0`);
-    # no upstream non-chrono upgrade exists yet. System Cotes disable `policy`.
-    # Review by 2026-06-30 or when upstream cedar-policy removes chrono.
+    # Transitive-only via optional `policy` feature (`cedar-policy-core 4.16.0`, enabled by
+    # `ibitus-os` crates `oquenad` and `maiand`); no upstream non-chrono upgrade exists yet.
+    # Review by 2027-03-31 or when upstream cedar-policy removes chrono.
     "RUSTSEC-2026-0543",
 ]
 
