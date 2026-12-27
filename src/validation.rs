@@ -2,9 +2,12 @@
 //! Shared field-bound validation helpers ensuring consistent enforcement across `boasaba`, `ocad`,
 //! and `ibitus-os` services without pulling transport or Cedar dependencies.
 
+use std::collections::HashSet;
+use std::path::Path;
+
 use thiserror::Error;
 
-use crate::v0::ResourceLimits;
+use crate::v0::{PrivateMount, ResourceLimits};
 
 /// Maximum permitted graceful stop timeout (`StopCotisRequest.grace_seconds`).
 pub const MAX_GRACE_SECONDS: u32 = 300;
@@ -34,6 +37,128 @@ pub const MIN_ATTESTATION_NONCE_BYTES: usize = 8;
 pub const MAX_ATTESTATION_NONCE_BYTES: usize = 64;
 /// Bitmask covering the 24 standard TPM 2.0 PCR indices (`0..=23`).
 pub const MAX_TPM_PCR_MASK: u32 = 0x00FF_FFFF;
+/// Maximum permitted number of command arguments (including executable path).
+pub const MAX_COMMAND_ARGS: usize = 256;
+/// Maximum permitted byte length of any single command argument.
+pub const MAX_ARG_BYTES: usize = 8192;
+/// Maximum permitted number of environment variable entries.
+pub const MAX_ENV_ENTRIES: usize = 128;
+/// Maximum permitted byte length of any environment variable key.
+pub const MAX_ENV_KEY_BYTES: usize = 256;
+/// Maximum permitted byte length of any environment variable value.
+pub const MAX_ENV_VALUE_BYTES: usize = 8192;
+/// Maximum permitted number of private mounts per workload Cotis.
+pub const MAX_MOUNTS: usize = 64;
+
+/// Executable basenames unconditionally prohibited inside Cotis commands regardless of path prefix.
+pub const FORBIDDEN_BASENAMES: &[&str] = &[
+    "sh", "bash", "rbash", "ash", "dash", "zsh", "ksh", "mksh", "pdksh", "csh", "tcsh", "fish",
+    "nu", "nushell", "pwsh", "oil", "osh", "yash", "elvish", "busybox", "toybox", "env", "ssh",
+    "sshd", "sudo", "su", "doas", "pkexec", "chroot", "unshare", "nsenter", "setpriv", "mount",
+    "umount", "kmod", "insmod", "modprobe", "kexec", "ld.so", "ld-linux", "ld-musl", "timeout",
+    "nice", "nohup", "xargs", "stdbuf", "strace", "ltrace", "gdb", "lldb", "script", "find", "awk",
+    "gawk", "mawk", "nawk", "sed", "expect", "socat", "nc", "ncat", "netcat", "python", "python2",
+    "python3", "perl", "ruby", "irb", "node", "nodejs", "deno", "bun", "php", "lua", "luajit",
+    "tclsh", "wish",
+];
+
+/// Dynamic-loader executable basename prefixes prohibited inside Cotis commands.
+pub const FORBIDDEN_LOADER_PREFIXES: &[&str] = &["ld-linux", "ld-musl", "ld.so", "ld64.so"];
+
+/// Versioned executable stems prohibited when suffixed by `.`, `-`, `_`, or ASCII digits.
+pub const FORBIDDEN_VERSIONED_STEMS: &[&str] = &[
+    "sh", "bash", "rbash", "ash", "dash", "zsh", "ksh", "mksh", "csh", "tcsh", "fish", "busybox",
+    "toybox", "python", "perl", "ruby", "node", "php", "lua", "tclsh", "awk", "gawk", "sed", "gdb",
+];
+
+/// Uppercase environment-variable key prefixes prohibited inside workload Cotes.
+pub const FORBIDDEN_ENV_PREFIXES: &[&str] = &[
+    "LD_",
+    "DYLD_",
+    "PYTHON",
+    "PERL5",
+    "RUBY",
+    "NODE_",
+    "JAVA_",
+    "_JAVA_",
+    "GCONV_",
+    "GLIBC_",
+    "BASH_FUNC_",
+];
+
+/// Uppercase environment-variable keys prohibited inside workload Cotes.
+pub const FORBIDDEN_ENV_KEYS: &[&str] = &[
+    "GCONV_PATH",
+    "GLIBC_TUNABLES",
+    "PYTHONPATH",
+    "PYTHONSTARTUP",
+    "PYTHONHOME",
+    "PYTHONUSERBASE",
+    "NODE_OPTIONS",
+    "NODE_PATH",
+    "PERL5OPT",
+    "PERL5LIB",
+    "PERLLIB",
+    "PERLOPT",
+    "RUBYOPT",
+    "RUBYLIB",
+    "JAVA_TOOL_OPTIONS",
+    "_JAVA_OPTIONS",
+    "JDK_JAVA_OPTIONS",
+    "BASH_ENV",
+    "ENV",
+    "IFS",
+    "CDPATH",
+    "GLOBIGNORE",
+    "PROMPT_COMMAND",
+    "SHELLOPTS",
+    "BASHOPTS",
+    "PS4",
+    "HOSTALIASES",
+    "LOCPATH",
+    "NLSPATH",
+    "TMPDIR",
+    "MALLOC_CHECK_",
+    "GETCONF_DIR",
+    "RESOLV_HOST_CONF",
+    "RES_OPTIONS",
+    "LOCALDOMAIN",
+    "TZDIR",
+    "ZDOTDIR",
+    "FPATH",
+];
+
+/// Host source directory prefixes permitted for external workload private mounts.
+pub const ALLOWED_MOUNT_SOURCE_PREFIXES: &[&str] = &[
+    "/var/lib/ibitus/volumes/",
+    "/var/lib/ibitus/images/",
+    "/var/lib/ibitus/shared/",
+];
+
+/// Host source directory prefixes that must always be mounted read-only.
+pub const READ_ONLY_MOUNT_SOURCE_PREFIXES: &[&str] =
+    &["/var/lib/ibitus/images/", "/var/lib/ibitus/shared/"];
+
+/// Sensitive host source path prefixes unconditionally prohibited for workload mounts.
+pub const PROHIBITED_MOUNT_SOURCE_PREFIXES: &[&str] = &[
+    "/proc",
+    "/sys",
+    "/dev",
+    "/run",
+    "/run/ibitus",
+    "/etc",
+    "/boot",
+    "/root",
+    "/usr/lib/ibitus/certs",
+    "/var/lib/ibitus/aron",
+    "/var/lib/ibitus/tecus",
+    "/var/lib/ibitus/pisasu",
+    "/var/lib/ibitus/pisan",
+];
+
+/// Sensitive container destination path prefixes managed internally by the Cotis runtime.
+pub const PROHIBITED_MOUNT_DEST_PREFIXES: &[&str] =
+    &["/proc", "/sys", "/dev", "/.old_root", "/run"];
 
 /// Error returned when a protobuf contract field violates shared safety or protocol bounds.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -64,6 +189,15 @@ pub enum ValidationError {
     /// A SHA-256 hex digest string was malformed.
     #[error("invalid lowercase 64-character SHA-256 hex digest")]
     InvalidSha256Hex,
+    /// A workload command or argument violated safety or length bounds.
+    #[error("invalid workload command: {0}")]
+    InvalidCommand(String),
+    /// A workload environment variable violated syntax, length, or security rules.
+    #[error("invalid or prohibited environment variable: {0}")]
+    InvalidEnv(String),
+    /// A workload private mount violated path, prefix, read-only, DAX, or uniqueness rules.
+    #[error("invalid or prohibited workload mount: {0}")]
+    InvalidMount(String),
 }
 
 /// Validates `grace_seconds` is within `0..=MAX_GRACE_SECONDS`.
@@ -181,6 +315,177 @@ pub fn validate_sha256_hex(digest: &str) -> Result<(), ValidationError> {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
     {
         return Err(ValidationError::InvalidSha256Hex);
+    }
+    Ok(())
+}
+
+/// Returns `true` when `raw` is a canonical, non-root absolute path with no control chars or `\`/`..`/`.`.
+#[must_use]
+pub fn is_canonical_nonroot_abs_path(raw: &str) -> bool {
+    if raw.is_empty()
+        || !raw.starts_with('/')
+        || raw.bytes().any(|b| b < 0x20 || b == 0x7f || b == b'\\')
+    {
+        return false;
+    }
+    !raw.split('/')
+        .skip(1)
+        .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+}
+
+/// Returns `true` when `basename` matches a prohibited shell, loader, interpreter, or privilege binary.
+#[must_use]
+pub fn is_forbidden_executable_basename(basename: &str) -> bool {
+    let lower = basename.to_ascii_lowercase();
+    if FORBIDDEN_BASENAMES.contains(&lower.as_str()) {
+        return true;
+    }
+    if FORBIDDEN_LOADER_PREFIXES
+        .iter()
+        .any(|prefix| lower.starts_with(prefix))
+    {
+        return true;
+    }
+    FORBIDDEN_VERSIONED_STEMS.iter().any(|stem| {
+        lower
+            .strip_prefix(stem)
+            .and_then(|rest| rest.bytes().next())
+            .is_some_and(|b| matches!(b, b'.' | b'-' | b'_') || b.is_ascii_digit())
+    })
+}
+
+/// Returns `true` when `key` is a valid POSIX environment variable identifier (`[A-Za-z_][A-Za-z0-9_]*`).
+#[must_use]
+pub fn is_valid_posix_env_key(key: &str) -> bool {
+    let mut bytes = key.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || first == b'_')
+        && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+/// Returns `true` when `key` matches a prohibited dynamic-loader or runtime-injection env var.
+#[must_use]
+pub fn is_forbidden_env_key(key: &str) -> bool {
+    let upper = key.to_ascii_uppercase();
+    FORBIDDEN_ENV_PREFIXES
+        .iter()
+        .any(|prefix| upper.starts_with(prefix))
+        || FORBIDDEN_ENV_KEYS.contains(&upper.as_str())
+}
+
+/// Validates a workload command vector against argument bounds, absolute path hygiene, and forbidden binaries.
+pub fn validate_workload_command(command: &[String]) -> Result<(), ValidationError> {
+    if command.len() > MAX_COMMAND_ARGS {
+        return Err(ValidationError::InvalidCommand(
+            "<too many args>".to_owned(),
+        ));
+    }
+    let Some(bin) = command.first() else {
+        return Err(ValidationError::InvalidCommand("<empty>".to_owned()));
+    };
+    if !is_canonical_nonroot_abs_path(bin) {
+        return Err(ValidationError::InvalidCommand(bin.clone()));
+    }
+    let Some(basename) = Path::new(bin).file_name().and_then(|s| s.to_str()) else {
+        return Err(ValidationError::InvalidCommand(bin.clone()));
+    };
+    if is_forbidden_executable_basename(basename) {
+        return Err(ValidationError::InvalidCommand(bin.clone()));
+    }
+    for arg in command {
+        if arg.len() > MAX_ARG_BYTES || arg.bytes().any(|b| b == 0) {
+            return Err(ValidationError::InvalidCommand(bin.clone()));
+        }
+    }
+    Ok(())
+}
+
+/// Validates workload environment entries against count, size, POSIX syntax, control chars, and denylist rules.
+pub fn validate_workload_env<'a, I>(entries: I) -> Result<(), ValidationError>
+where
+    I: IntoIterator<Item = (&'a str, &'a str)>,
+{
+    let mut count = 0usize;
+    for (k, v) in entries {
+        count = count.saturating_add(1);
+        if count > MAX_ENV_ENTRIES {
+            return Err(ValidationError::InvalidEnv(
+                "<too many env entries>".to_owned(),
+            ));
+        }
+        if k.len() > MAX_ENV_KEY_BYTES
+            || v.len() > MAX_ENV_VALUE_BYTES
+            || !is_valid_posix_env_key(k)
+            || v.chars().any(char::is_control)
+            || is_forbidden_env_key(k)
+        {
+            return Err(ValidationError::InvalidEnv(k.to_owned()));
+        }
+    }
+    Ok(())
+}
+
+fn path_matches_prefix(path: &str, prefix: &str) -> bool {
+    let trimmed = prefix.trim_end_matches('/');
+    path == trimmed || path.starts_with(&format!("{trimmed}/"))
+}
+
+/// Validates private workload mounts for count, path hygiene, prefix policy, read-only, DAX, and destination uniqueness.
+pub fn validate_private_mounts(
+    mounts: &[PrivateMount],
+    is_microvm: bool,
+) -> Result<(), ValidationError> {
+    if mounts.len() > MAX_MOUNTS {
+        return Err(ValidationError::InvalidMount(
+            "<too many mounts>".to_owned(),
+        ));
+    }
+    let mut seen_destinations = HashSet::with_capacity(mounts.len());
+    for mount in mounts {
+        let err =
+            || ValidationError::InvalidMount(format!("{}:{}", mount.source, mount.destination));
+        if !is_canonical_nonroot_abs_path(&mount.source)
+            || !is_canonical_nonroot_abs_path(&mount.destination)
+            || mount.source.contains(':')
+            || mount.source.contains(',')
+            || mount.destination.contains(':')
+            || mount.destination.contains(',')
+        {
+            return Err(err());
+        }
+        if PROHIBITED_MOUNT_SOURCE_PREFIXES
+            .iter()
+            .any(|prefix| path_matches_prefix(&mount.source, prefix))
+            || !ALLOWED_MOUNT_SOURCE_PREFIXES
+                .iter()
+                .any(|prefix| mount.source.starts_with(prefix))
+        {
+            return Err(err());
+        }
+        if READ_ONLY_MOUNT_SOURCE_PREFIXES
+            .iter()
+            .any(|prefix| mount.source.starts_with(prefix))
+            && !mount.read_only
+        {
+            return Err(err());
+        }
+        if PROHIBITED_MOUNT_DEST_PREFIXES
+            .iter()
+            .any(|prefix| path_matches_prefix(&mount.destination, prefix))
+        {
+            return Err(err());
+        }
+        if mount.virtio_fs_dax && (!mount.read_only || !is_microvm) {
+            return Err(err());
+        }
+        if !seen_destinations.insert(mount.destination.as_str()) {
+            return Err(ValidationError::InvalidMount(format!(
+                "duplicate destination '{}'",
+                mount.destination
+            )));
+        }
     }
     Ok(())
 }
@@ -359,5 +664,229 @@ mod tests {
             validate_sha256_hex(&"g".repeat(64)),
             Err(ValidationError::InvalidSha256Hex)
         );
+    }
+
+    #[test]
+    fn validates_workload_command_env_and_paths() {
+        assert!(is_canonical_nonroot_abs_path("/usr/bin/app"));
+        for bad_path in [
+            "",
+            "/",
+            "relative/bin",
+            "/usr//bin/app",
+            "/usr/./bin",
+            "/usr/../bin",
+            "/usr/bin\\bad",
+            "/usr/bin\napp",
+            "/usr/bin\x7fapp",
+        ] {
+            assert!(!is_canonical_nonroot_abs_path(bad_path), "{bad_path:?}");
+        }
+
+        assert_eq!(
+            validate_workload_command(&["/usr/local/bin/worker".to_owned(), "--ok".to_owned()]),
+            Ok(())
+        );
+        assert!(validate_workload_command(&[]).is_err());
+        assert!(validate_workload_command(&["worker".to_owned()]).is_err());
+        for forbidden in [
+            "/bin/sh",
+            "/usr/bin/bash",
+            "/usr/bin/python3.12",
+            "/lib64/ld-linux-x86-64.so.2",
+            "/usr/bin/ld-musl-x86_64.so.1",
+            "/usr/bin/busybox",
+            "/usr/bin/gdb-15",
+            "/usr/bin/NODE_22",
+            "/usr/bin/lua5.4",
+        ] {
+            assert!(
+                matches!(
+                    validate_workload_command(&[forbidden.to_owned()]),
+                    Err(ValidationError::InvalidCommand(_))
+                ),
+                "expected forbidden command: {forbidden}"
+            );
+        }
+
+        let mut max_cmd: Vec<String> = (0..MAX_COMMAND_ARGS)
+            .map(|i| {
+                if i == 0 {
+                    "/usr/bin/app".to_owned()
+                } else {
+                    "a".to_owned()
+                }
+            })
+            .collect();
+        assert_eq!(validate_workload_command(&max_cmd), Ok(()));
+        max_cmd.push("overflow".to_owned());
+        assert!(validate_workload_command(&max_cmd).is_err());
+
+        let max_arg = "x".repeat(MAX_ARG_BYTES);
+        assert_eq!(
+            validate_workload_command(&["/usr/bin/app".to_owned(), max_arg]),
+            Ok(())
+        );
+        assert!(
+            validate_workload_command(&["/usr/bin/app".to_owned(), "x".repeat(MAX_ARG_BYTES + 1)])
+                .is_err()
+        );
+        assert!(
+            validate_workload_command(&["/usr/bin/app".to_owned(), "bad\0arg".to_owned()]).is_err()
+        );
+
+        assert!(is_valid_posix_env_key("APP_MODE"));
+        assert!(is_valid_posix_env_key("_PRIVATE_1"));
+        assert!(!is_valid_posix_env_key(""));
+        assert!(!is_valid_posix_env_key("1BAD"));
+        assert!(!is_valid_posix_env_key("BAD-KEY"));
+
+        assert_eq!(
+            validate_workload_env([("APP_MODE", "prod"), ("LOG_LEVEL", "info")]),
+            Ok(())
+        );
+        for key in FORBIDDEN_ENV_KEYS {
+            assert!(is_forbidden_env_key(key), "expected forbidden key: {key}");
+            assert!(
+                matches!(
+                    validate_workload_env([(*key, "val")]),
+                    Err(ValidationError::InvalidEnv(_))
+                ),
+                "expected rejection for key: {key}"
+            );
+        }
+        for prefix_key in [
+            "LD_PRELOAD",
+            "ld_library_path",
+            "DYLD_INSERT_LIBRARIES",
+            "PYTHONWARNINGS",
+            "PERL5_CUSTOM",
+            "RUBY_GC",
+            "NODE_ENV_CUSTOM",
+            "JAVA_HOME_OVERRIDE",
+            "_JAVA_FOO",
+            "GCONV_PATH",
+            "GLIBC_TUNABLES",
+            "BASH_FUNC_ls%%",
+        ] {
+            if !is_valid_posix_env_key(prefix_key) {
+                assert!(validate_workload_env([(prefix_key, "x")]).is_err());
+            } else {
+                assert!(is_forbidden_env_key(prefix_key), "{prefix_key}");
+                assert!(validate_workload_env([(prefix_key, "x")]).is_err());
+            }
+        }
+        assert!(validate_workload_env([("OK_KEY", "bad\nval")]).is_err());
+        let long_key = "K".repeat(MAX_ENV_KEY_BYTES + 1);
+        let long_val = "v".repeat(MAX_ENV_VALUE_BYTES + 1);
+        assert!(validate_workload_env([(long_key.as_str(), "v")]).is_err());
+        assert!(validate_workload_env([("K", long_val.as_str())]).is_err());
+
+        let max_env_owned: Vec<(String, String)> = (0..MAX_ENV_ENTRIES)
+            .map(|i| (format!("APP_VAR_{i}"), "ok".to_owned()))
+            .collect();
+        let max_env_refs: Vec<(&str, &str)> = max_env_owned
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        assert_eq!(validate_workload_env(max_env_refs.iter().copied()), Ok(()));
+        let mut too_many = max_env_refs;
+        too_many.push(("APP_OVERFLOW", "1"));
+        assert!(validate_workload_env(too_many).is_err());
+    }
+
+    #[test]
+    fn validates_private_mounts_and_deduplicates_destinations() {
+        let valid_vol = PrivateMount {
+            source: "/var/lib/ibitus/volumes/data".to_owned(),
+            destination: "/data".to_owned(),
+            read_only: false,
+            virtio_fs_dax: false,
+        };
+        let valid_shared_dax = PrivateMount {
+            source: "/var/lib/ibitus/shared/models".to_owned(),
+            destination: "/models".to_owned(),
+            read_only: true,
+            virtio_fs_dax: true,
+        };
+        assert_eq!(
+            validate_private_mounts(&[valid_vol.clone(), valid_shared_dax.clone()], true),
+            Ok(())
+        );
+        // DAX rejected on non-MicroVM and when writable.
+        assert!(validate_private_mounts(std::slice::from_ref(&valid_shared_dax), false).is_err());
+        assert!(
+            validate_private_mounts(
+                &[PrivateMount {
+                    read_only: false,
+                    ..valid_shared_dax.clone()
+                }],
+                true
+            )
+            .is_err()
+        );
+        // Images/shared require read_only.
+        assert!(
+            validate_private_mounts(
+                &[PrivateMount {
+                    source: "/var/lib/ibitus/images/app".to_owned(),
+                    destination: "/img".to_owned(),
+                    read_only: false,
+                    virtio_fs_dax: false,
+                }],
+                true
+            )
+            .is_err()
+        );
+        // Prohibited sources, disallowed prefixes, prohibited destinations, separators.
+        for (src, dst) in [
+            ("/etc/passwd", "/cfg"),
+            ("/var/lib/ibitus/aron/key", "/key"),
+            ("/opt/custom/data", "/custom"),
+            ("/var/lib/ibitus/volumes/a:b", "/ab"),
+            ("/var/lib/ibitus/volumes/a", "/proc/self"),
+            ("/var/lib/ibitus/volumes/a", "/dev/null"),
+            ("/var/lib/ibitus/volumes/../aron", "/escape"),
+            ("/var/lib/ibitus/volumes/a", "/a,b"),
+        ] {
+            assert!(
+                matches!(
+                    validate_private_mounts(
+                        &[PrivateMount {
+                            source: src.to_owned(),
+                            destination: dst.to_owned(),
+                            read_only: true,
+                            virtio_fs_dax: false,
+                        }],
+                        true
+                    ),
+                    Err(ValidationError::InvalidMount(_))
+                ),
+                "expected mount rejection for {src}:{dst}"
+            );
+        }
+        // Duplicate destinations rejected.
+        assert!(matches!(
+            validate_private_mounts(&[valid_vol.clone(), valid_vol], true),
+            Err(ValidationError::InvalidMount(msg)) if msg.contains("duplicate destination")
+        ));
+        // Exact MAX_MOUNTS boundary.
+        let max_mounts: Vec<PrivateMount> = (0..MAX_MOUNTS)
+            .map(|i| PrivateMount {
+                source: format!("/var/lib/ibitus/volumes/v{i}"),
+                destination: format!("/mnt/v{i}"),
+                read_only: true,
+                virtio_fs_dax: false,
+            })
+            .collect();
+        assert_eq!(validate_private_mounts(&max_mounts, false), Ok(()));
+        let mut overflow = max_mounts;
+        overflow.push(PrivateMount {
+            source: "/var/lib/ibitus/volumes/extra".to_owned(),
+            destination: "/mnt/extra".to_owned(),
+            read_only: true,
+            virtio_fs_dax: false,
+        });
+        assert!(validate_private_mounts(&overflow, false).is_err());
     }
 }
