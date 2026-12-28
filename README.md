@@ -5,7 +5,7 @@
 **Quatiara** *(from Old Tupi **kuatiara** — **"writings / formal records"**)* is the node-sovereign API standard library, authorization schema, and architectural decision repository for **IbitusOS** — an immutable, zero-SSH, zero-root Linux server OS written in **Rust 2024** (`#![forbid(unsafe_code)]`) under **Apache-2.0**.
 
 - **Portal:** [https://fike.github.io/ibitus-os/](https://fike.github.io/ibitus-os/) · **Docs Portal:** [https://fike.github.io/ibitus-os/docs/](https://fike.github.io/ibitus-os/docs/) · **New here?** [IbitusOS in 5 Minutes](https://fike.github.io/ibitus-os/docs/tutorials/ibitusos-in-5-minutes.html) · **Concepts:** [Core Concepts & Glossary](https://fike.github.io/ibitus-os/docs/explanation/concepts-and-glossary.html)
-- **Documentation Hub:** [`docs/README.md`](./docs/README.md) · **ADRs:** [`docs/adr/`](./docs/adr/README.md)
+- **Documentation Hub:** [`docs/README.md`](./docs/README.md) · **Using the Crate:** [`docs/using-quatiara.md`](./docs/using-quatiara.md) · **ADRs:** [`docs/adr/`](./docs/adr/README.md)
 
 ---
 

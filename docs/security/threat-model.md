@@ -6,6 +6,8 @@ IbitusOS eliminates interactive shells (`/bin/sh`), SSH (`sshd`), package manage
 
 ## Trust Boundaries
 
+![IbitusOS Trust Chain, Separate Keyrings and Key Custody Boundaries](../assets/trust-chain-and-key-custody.svg)
+
 1. **Hardware & Boot Root (`UEFI Secure Boot` + `TPM 2.0` + `UKI`):** Deterministically signed `systemd-boot` and Slot A/B UKIs embed immutable `PARTUUID`-pinned `dm-mod.create="verity-root,..."` `.cmdline` parameters and support 3-failure automatic UEFI rollback (`28.662 s` verified in `monangar/scripts/run-v020-substrate-e2e.sh`). Optional Day-0 Ed25519 seed verification and TPM 2.0-sealed **LUKS2** unlock protect `/var/lib/ibitus` (`ext4`) before System Cotes start.
 2. **PID 1 Supervisor (`ipisd` — `v0.2.0` Verified):** Minimal synchronous `rustix` loop isolated in `init.scope` cgroup v2 leaf (`1.28 MiB` PoC-1 / `1.39 MiB` Dogfood `VmRSS`); holds zero TLS stacks, Protobuf parsers, or external network listeners, feeds `/dev/watchdog`, and drops System Cotes via `--cotis-exec` against a **12-capability** allowlist (`cap_last_cap <= 63`).
 3. **Six System Cotes (`oquenad`, `arond`, `pisasud`, `pisand`, `ocad`, `maiand` — `v0.2.0` Verified):** Unprivileged, cgroup-capped (`memory.max`, `pids.max`) `#![forbid(unsafe_code)]` compartments communicating over `ibitus-cotis-rt` hardened UDS (`0600`/`0660`, kernel `SO_PEERCRED` UID + cgroup v2 verification). Failure or OOM in any System Cotis triggers atomic exponential-backoff restart by `ipisd` without dropping the node or peer Cotes.
@@ -40,3 +42,11 @@ IbitusOS eliminates interactive shells (`/bin/sh`), SSH (`sshd`), package manage
 - **Dynamic Cedar Policy & M-of-N Break-Glass:** `InstallPolicyBundle` requires a signed, time-bounded bundle with monotonic `revision` and merges unconditionally with compiled-in `IMMUTABLE_FORBID_POLICY_SRC`. `BreakGlassOverride` is immutably forbidden unless `break_glass_quorum >= 2`, `break_glass_approvals >= break_glass_quorum`, and `1 <= ttl_seconds <= 900`.
 - **Bounded `OpenDebugSession` Isolation (`v0.2.0` vs `v0.3.0`):** Interactive debugging in `v0.2.0` (`#18`) is restricted strictly to ephemeral, non-system, non-host-root Debug Cotes (`1 <= ttl_seconds <= 900`) with emitted `audit_event_id` records. General CRI workload streaming (`ExecCotis`, `AttachCotis`, `StreamCotisLogs`, `PortForwardCotis`) remains deferred to `v0.3.0` (`#7`).
 - **Node-Local Provisioning, Attestation & Reset:** `CotisSpec.trust_attestation` carries workload provenance for server-side verification, `AronService.GetAttestationQuote` enforces bounded nonces (`8..=64` bytes) and valid 24-bit PCR masks, and `NodeService.ResetNode` is gated by a dedicated `NodeReset` Cedar action and confirmation token.
+
+## Out of Scope & Residual Risks
+
+- **Physical host compromise** without platform memory encryption (SME/SEV/TDX) and hardware TPM 2.0 Secure Boot.
+- **Compromised UEFI firmware / vendor signing keys** or upstream CPU microcode.
+- **Malicious M-of-N operator collusion** across two or more break-glass approver keys (still bounded to `1..=900 s` and never overriding `immutable-forbid.cedar`).
+- **Untrusted/multi-tenant workloads scheduled on Tier 1 OCI** (namespaces + `seccomp-BPF` are strictly for attested first-party code; hardware-isolated Tier 2 MicroVMs & Tier 3 WASI 0.3 land in Phase 3).
+- **CPU side channels and full eBPF KRSI monitoring** (`raicus` lands in Phase 3) and **remote TUF metadata orchestration** (Phase 2).

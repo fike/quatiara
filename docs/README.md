@@ -6,6 +6,7 @@ This directory holds the canonical architectural governance, threat boundaries, 
 
 ## Architecture & Security
 
+- [Using `quatiara` as a Rust Crate](./using-quatiara.md) — Feature flags, Rust `1.98` MSRV, `quatiara::transport` (`SpiffeOnly` vs. `WebPkiAndSpiffe`), validation limits, and release verification.
 - [IbitusOS Reference Architecture Overview](./architecture/overview.md) — Two-horizon kernel strategy, 17-entry Old Tupi taxonomy, multi-tier execution, and Hypotheses H1–H5.
 - [IbitusOS Threat Model & Security Boundaries](./security/threat-model.md) — Hardware RoT, PID 1 containment, zero-root controls, `io_uring` isolation, and microVM snapshot safeguards.
 
