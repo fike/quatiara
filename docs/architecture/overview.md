@@ -6,12 +6,15 @@
 
 ## Two-Horizon Substrate Strategy
 
-1. **Horizon 1 (Linux Substrate — `v0.2.0` Verified Foundation + Phases 2–3):** Hardened Linux `6.12.121` LTS kernel (KSPP profile, `lockdown=integrity`, `kernel.io_uring_disabled=2`, pure cgroup v2 with `nsdelegate`, zero desktop/sound/Bluetooth drivers), immutable EROFS + `dm-verity` rootfs (`restart_on_corruption`), signed `systemd-boot` + Slot A/B UKIs with 3-fail UEFI rollback (`28.662 s`), optional TPM 2.0-sealed LUKS2 state and signed `sysext` extensions built by `monangar`, and modular Rust control plane outside PID 1 (`ipisd` supervising all six System Cotes: `oquenad`, `pisasud`, `arond`, `ocad`, `pisand`, and `maiand`, backed by `ibitus-cotis-rt`, `tecus`, `ibctl`, and `boasaba::BoasabaClient`). Dual-SPIRE HA, full remote TUF orchestration, `raicus` eBPF, `asoium`, Tier 2 MicroVMs, and WASI 0.3 land in **Phases 2–3**. New to the project? Start with [IbitusOS in 5 Minutes](https://fike.github.io/ibitus-os/docs/tutorials/ibitusos-in-5-minutes.html), [Component Architecture Deep-Dive](https://fike.github.io/ibitus-os/docs/explanation/components-deep-dive.html), and [Core Concepts & Glossary](https://fike.github.io/ibitus-os/docs/explanation/concepts-and-glossary.html).
+1. **Horizon 1 (Linux Substrate — `v0.2.0` Verified Foundation + Phases 2–3):**
+   - **Shipped (`v0.2.0`):** Hardened Linux `6.12.121` KSPP (`lockdown=integrity`, `io_uring_disabled=2`, cgroup v2 `nsdelegate`), EROFS + `dm-verity`, signed UKIs with 3-fail UEFI rollback (`28.662 s`), TPM2 LUKS2 state, signed `sysext`, `ipisd` + 6 System Cotes (`oquenad`, `pisasud`, `arond`, `ocad`, `pisand`, `maiand`), `ibitus-cotis-rt`, `tecus`, `ibctl`, and `boasaba::BoasabaClient`.
+   - **Planned (Phases 2–3):** Dual-SPIRE HA, remote TUF orchestration, `raicus` eBPF, `asoium`, Tier 2 MicroVMs, and WASI 0.3.
+   - **Start reading:** [IbitusOS in 5 Minutes](https://fike.github.io/ibitus-os/docs/tutorials/ibitusos-in-5-minutes.html) · [Component Architecture](https://fike.github.io/ibitus-os/docs/explanation/components-deep-dive.html) · [Core Concepts & Glossary](https://fike.github.io/ibitus-os/docs/explanation/concepts-and-glossary.html).
 2. **Horizon 2 (Structural Evolution — Phase 4 Research):** Strict API/ABI boundaries in `quatiara` keep optional additive migration open toward a memory-safe **Rust Framekernel** (referencing the Asterinas/OSTD model, isolating `unsafe` to a compact OS framework crate while maintaining Linux ABI compatibility). See [Horizon 2: Rust Framekernel Evolution](https://fike.github.io/ibitus-os/docs/explanation/horizon-2-framekernel.html).
 
 ![IbitusOS Four-Repository Architecture and Least-Awareness Boundaries](../assets/four-repo-topology.svg)
 
-## Component Taxonomy (16 First-Party Components)
+## Component Taxonomy (17 Entries)
 
 > **Reading tip:** Every daemon has an Old Tupi name inspired by its role. Each row gives the plain-English purpose right after the name so you never need to memorize the vocabulary first.
 
@@ -25,7 +28,7 @@
 | **arond** | *arõ* ("guard") | System Cotis: Factotum key custody (`/dev/tpmrm0` CRB, TPM quotes, encrypted unseal, `ntpd-rs` NTS gate, auto SVID renewal); HA SPIRE Ph. 2 | `ibitus-os` | **`v0.2.0` / Ph. 2 HA** |
 | **ocad** | *oka* ("house") | System Cotis: Workload runtime (2-stage Tier 1 trampoline, 51-syscall `x86_64` seccomp, Ed25519 attest, Debug PTY); MicroVM/WASI Ph. 3 | `ibitus-os` | **`v0.2.0` / Ph. 3 VMM** |
 | **pisand** | *pysã* ("net") | System Cotis: Network control (`NETLINK_ROUTE`, live WireGuard Generic Netlink, DHCPv4/SLAAC/DNS; `raicus` eBPF Ph. 2) | `ibitus-os` | **`v0.2.0` / Ph. 2 eBPF** |
-| **maiand** | *maîána* ("watcher") | System Cotis: Zero-SSH observability (`/proc`, kmsg, `pstore`, hardware, `WatchNodeEvents`, OpenMetrics/OTLP, `ustar` bundles; KRSI Ph. 3) | `ibitus-os` | **`v0.2.0` / Ph. 3 KRSI** |
+| **maiand** | *maîána* ("watcher") | System Cotis: Zero-SSH observability (`/proc`, kmsg, `pstore`, hardware, `WatchEvents`, OpenMetrics/OTLP, `ustar` bundles; KRSI Ph. 3) | `ibitus-os` | **`v0.2.0` / Ph. 3 KRSI** |
 | **pisasud** | *pysasu* ("new") | System Cotis: Streaming OTA, Cosign pull, signed `sysext`, `IBESC1\0` escrow & 3-fail UEFI A/B rollback; remote TUF Ph. 2 | `ibitus-os` | **`v0.2.0` / Ph. 2 TUF** |
 | **asoium** | *aso'í* ("cover") | Per-node transparent L4 mTLS proxy (workload-to-workload encapsulation) | `ibitus-os` | **Planned (Phase 2)** |
 | **raicus** | *raíka* ("vein") | Rust eBPF suite (`aya`): `sockmap`/`sk_msg`, `connect*`, KRSI/LSM, capture | `ibitus-os` | **Skeleton (Ph. 2–3)** |
@@ -39,7 +42,7 @@
 
 ## Multi-Tier Cotis Execution Model (`ocad`)
 
-- **Tier 1 (`OCI Cotis` — `ocad` 2-stage trampoline today; `youki` / `crun` Ph. 3):** Trusted first-party workloads needing minimum host CPU overhead; `ocad` validates `CotisSpec` and spawns workloads via `--cotis-trampoline` / `--cotis-trampoline-stage2` (6 Linux namespaces + optional `CLONE_NEWUSER`, `pivot_root`, non-zero UID/GID, capability drop, `PR_SET_NO_NEW_PRIVS`, **`51`-syscall `x86_64` `seccompiler` BPF `EPERM` deny filter** + conditional `clone(CLONE_NEW*)` & x32 ABI reject, cgroup v2 limits, and `1..=900 s` isolated Debug Cotis / PTY auto-reap), with zero SUID binaries and `io_uring_disabled=2`.
+- **Tier 1 (`OCI Cotis` — `ocad` 2-stage trampoline today; `youki` / `crun` Ph. 3):** Trusted first-party workloads only (`io_uring_disabled=2`, zero SUID). Uses `--cotis-trampoline[-stage2]` (6 namespaces, optional `CLONE_NEWUSER`, `pivot_root`, non-zero UID/GID, `PR_SET_NO_NEW_PRIVS`, `51`-syscall `x86_64` `seccompiler` BPF `EPERM` filter + `clone`/x32 reject, cgroup v2 limits, `1..=900 s` Debug PTY auto-reap).
 - **Tier 2A (`Ephemeral MicroVM Cotis` — Firecracker, Planned Phase 3):** Hardware KVM boundary for untrusted code, serverless, CI runners, and AI agent sandboxes; enforces `cache_type = Writeback` (never `Unsafe`) and guest clock resync post-snapshot restore.
 - **Tier 2B (`Stateful / Production MicroVM Cotis` — Cloud Hypervisor, Planned Phase 3):** Low p99 tail latency under sustained load, CPU/memory hotplug, VFIO GPU passthrough, and `virtio-fs` DAX.
 - **Tier 3 (`Capability Cotis` — WASI 0.3 / Wasmtime, Planned Phase 3):** Zero ambient authority via `ibitus:cotis@0.1.0` WIT capabilities; no `fork`/`exec`, sub-image footprint, optional Unikraft appliances via Tier 2A VMM.

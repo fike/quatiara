@@ -13,7 +13,5 @@ Closes #
 
 - [ ] Commits are signed off with Developer Certificate of Origin (`git commit -s`)
 - [ ] Each commit is an atomic logical change that builds and passes tests independently
-- [ ] `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings` pass locally
-- [ ] `cargo test --workspace --locked` and line coverage (`>= 80%`) pass locally
-- [ ] `cargo deny check` and `uirapia scan .` report zero violations or findings
+- [ ] `./scripts/verify.sh --strict` passes (incl. `--all-features`, `cargo fmt`, anti-panic `clippy`, fuzz checks, `cargo test --workspace --all-features --locked`, `cargo deny check`, and `uirapia scan .`)
 - [ ] *Principle of Least Awareness* preserved (no cluster/scheduler entities added to `ibitus.v0`)

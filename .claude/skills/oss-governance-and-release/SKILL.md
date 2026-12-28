@@ -22,7 +22,7 @@ license: Apache-2.0
      ```bash
      ../ibitus-os/scripts/bootstrap-github-repos.sh --dry-run
      ```
-   - Confirm `main` branch protection (`Verify Contracts, Policy & Rust Crate`, `Verify DCO Signed-off-by`), Private Vulnerability Reporting, Dependabot, and Secret Scanning + Push Protection.
+   - Confirm `main` branch protection (`./scripts/verify.sh --strict` / Sumex primary check + `Verify DCO Signed-off-by`), Private Vulnerability Reporting, Dependabot, and Secret Scanning + Push Protection.
 
 3. **Cut a Verifiable SemVer Release (`vX.Y.Z`):**
    - Validate SemVer impact on `.proto`, `.wit`, `policy/cedar/`, and Rust APIs, update `CHANGELOG.md`, run `./scripts/release-check.sh --tag vX.Y.Z` (requires `uirapia >= 0.3.0`; validates SARIF 2.1.0 via `uirapia scan . --git-history=auto --format sarif`, `uirapia advisories status`, CycloneDX 1.6 `--with-vex` SBOM, and OpenVEX v0.2.0 triage), push tag `vX.Y.Z`, and verify `.github/workflows/release.yml` produces the deterministic contracts tarball, `quatiara-vX.Y.Z.cdx.json` SBOM, `SHA256SUMS.txt`, SLSA Build Provenance, and `SHA256SUMS.txt.sigstore.json`.

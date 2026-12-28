@@ -32,8 +32,8 @@ Run the unified verification and pre-release scripts:
 # Pre-release parity gate (adds >=80% coverage, workflow SHA/injection audit, DCO history, links, SARIF/SBOM):
 ./scripts/release-check.sh --tag v0.2.0
 
-# Deep scheduled mutation check (0 surviving mutants):
-cargo mutants --no-shuffle -j 8 --timeout 30
+# Deep scheduled mutation check (`v0.2.0`: 161/172 viable caught; 11 surviving tracked for v0.3.0):
+cargo mutants --all-features --no-shuffle -j 8 --timeout 30
 ```
 
 ## Multi-Agent Harness

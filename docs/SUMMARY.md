@@ -6,6 +6,7 @@
 
 # Architecture & Security
 
+- [Using `quatiara` as a Rust Crate](using-quatiara.md)
 - [Reference Architecture Overview](architecture/overview.md)
 - [Threat Model & Security Boundaries](security/threat-model.md)
 
