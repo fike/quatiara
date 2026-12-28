@@ -2,7 +2,10 @@
 
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-IbitusOS eliminates interactive shells (`/bin/sh`), SSH (`sshd`), package managers, and global `root` login at the image boundary (`monangar`). This document defines the security boundaries verified in **`v0.2.0`** (`ipisd`, all six System Cotes — `oquenad`, `arond`, `pisasud`, `pisand`, `ocad`, `maiand` — `ibitus-cotis-rt`, `tecus`, `ibctl`, `quatiara`, `monangar`, and `boasaba` fail-closed mapper/mTLS client) alongside the defense-in-depth controls scheduled for **Phases 2–3** (dual-SPIRE HA, remote TUF metadata orchestration, `raicus` eBPF, `asoium`, Tier 2 MicroVMs, and WASI 0.3).
+IbitusOS eliminates interactive shells (`/bin/sh`), SSH (`sshd`), package managers, and global `root` login at the image boundary (`monangar`).
+
+- **Verified in `v0.2.0`:** `ipisd`, all six System Cotes (`oquenad`, `arond`, `pisasud`, `pisand`, `ocad`, `maiand`), `ibitus-cotis-rt`, `tecus`, `ibctl`, `quatiara`, `monangar`, and `boasaba`.
+- **Planned (Phases 2–3):** Dual-SPIRE HA, remote TUF metadata orchestration, `raicus` eBPF, `asoium`, Tier 2 MicroVMs, and WASI 0.3.
 
 ## Trust Boundaries
 
