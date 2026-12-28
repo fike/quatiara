@@ -11,7 +11,7 @@
 
 ![IbitusOS Four-Repository Architecture and Least-Awareness Boundaries](../assets/four-repo-topology.svg)
 
-## Component Taxonomy (16 First-Party Components)
+## Component Taxonomy (17 Entries)
 
 > **Reading tip:** Every daemon has an Old Tupi name inspired by its role. Each row gives the plain-English purpose right after the name so you never need to memorize the vocabulary first.
 
@@ -25,7 +25,7 @@
 | **arond** | *arõ* ("guard") | System Cotis: Factotum key custody (`/dev/tpmrm0` CRB, TPM quotes, encrypted unseal, `ntpd-rs` NTS gate, auto SVID renewal); HA SPIRE Ph. 2 | `ibitus-os` | **`v0.2.0` / Ph. 2 HA** |
 | **ocad** | *oka* ("house") | System Cotis: Workload runtime (2-stage Tier 1 trampoline, 51-syscall `x86_64` seccomp, Ed25519 attest, Debug PTY); MicroVM/WASI Ph. 3 | `ibitus-os` | **`v0.2.0` / Ph. 3 VMM** |
 | **pisand** | *pysã* ("net") | System Cotis: Network control (`NETLINK_ROUTE`, live WireGuard Generic Netlink, DHCPv4/SLAAC/DNS; `raicus` eBPF Ph. 2) | `ibitus-os` | **`v0.2.0` / Ph. 2 eBPF** |
-| **maiand** | *maîána* ("watcher") | System Cotis: Zero-SSH observability (`/proc`, kmsg, `pstore`, hardware, `WatchNodeEvents`, OpenMetrics/OTLP, `ustar` bundles; KRSI Ph. 3) | `ibitus-os` | **`v0.2.0` / Ph. 3 KRSI** |
+| **maiand** | *maîána* ("watcher") | System Cotis: Zero-SSH observability (`/proc`, kmsg, `pstore`, hardware, `WatchEvents`, OpenMetrics/OTLP, `ustar` bundles; KRSI Ph. 3) | `ibitus-os` | **`v0.2.0` / Ph. 3 KRSI** |
 | **pisasud** | *pysasu* ("new") | System Cotis: Streaming OTA, Cosign pull, signed `sysext`, `IBESC1\0` escrow & 3-fail UEFI A/B rollback; remote TUF Ph. 2 | `ibitus-os` | **`v0.2.0` / Ph. 2 TUF** |
 | **asoium** | *aso'í* ("cover") | Per-node transparent L4 mTLS proxy (workload-to-workload encapsulation) | `ibitus-os` | **Planned (Phase 2)** |
 | **raicus** | *raíka* ("vein") | Rust eBPF suite (`aya`): `sockmap`/`sk_msg`, `connect*`, KRSI/LSM, capture | `ibitus-os` | **Skeleton (Ph. 2–3)** |

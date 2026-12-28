@@ -13,7 +13,7 @@
 
 Quatiara enforces a strict boundary between sovereign IbitusOS nodes and external orchestrators:
 
-- **Node-Sovereign gRPC Contracts (`proto/ibitus/v0/`):** Seven typed RPC services (`NodeService`, `CotisService`, `AronService`, `PisanService`, `InspectService`, `PisasuService`, `StorageService`) modeling only local hardware, Cotes, networking, observability, and A/B slots — never cluster schedulers.
+- **Node-Sovereign gRPC Contracts (`proto/ibitus/v0/`):** **8 `.proto` files** (`common.proto` + **7 typed RPC services**, **61 RPCs total**: `NodeService`, `CotisService`, `AronService`, `PisanService`, `InspectService`, `PisasuService`, `StorageService`) modeling only local hardware, Cotes, networking, observability, and A/B slots — never cluster schedulers.
 - **WASI 0.3 Capability Contract (`wit/ibitus-cotis/world.wit`):** Zero-ambient-authority WIT world (`ibitus:cotis@0.1.0`) for Tier 3 Wasmtime components (`identity`, `telemetry`, `lifecycle`).
 - **Cedar Default-Deny Authorization (`policy/cedar/`):** Strongly typed `ibitus.cedarschema`, baseline `default-deny.cedar`, and pinned **`immutable-forbid.cedar`** (enforcing cross-trust-domain deny, `CotisDebug` `1..=900 s` bounds, and M-of-N `BreakGlassOverride` `quorum >= 2` even when hot-swapping signed **`SignedPolicyBundle`** updates).
 - **Rust Crate (`src/`, `#![forbid(unsafe_code)]`):** Generates `tonic`/`prost` stubs alongside strict single-SAN SPIFFE URI validation (`SpiffeId::parse`), shared workload/command/env/mount validators (`quatiara::validation`), and Cedar policy evaluation (`PolicyEvaluator`).
@@ -42,19 +42,24 @@ Quatiara enforces a strict boundary between sovereign IbitusOS nodes and externa
 - **AppSec scan:** `0` findings (`uirapia scan .`)
 
 ```bash
+# Recommended unified pre-PR gate (includes --all-features, fuzz-clippy, fuzz cargo-deny, rustdoc, uirapia):
+./scripts/verify.sh --strict
+
+# Or run individual checks (pass --all-features so quatiara::transport is covered):
 ./scripts/test-sync-agents.sh
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo clippy --manifest-path fuzz/Cargo.toml --bins -- -D warnings
-cargo test --workspace --locked
-cargo mutants --no-shuffle -j 8 --timeout 30
+cargo test --workspace --all-features --locked
+cargo mutants --all-features --no-shuffle -j 8 --timeout 30
 cargo deny check
-cargo llvm-cov --workspace --summary-only --fail-under-lines 80
-uirapia scan .
+cargo deny --manifest-path fuzz/Cargo.toml check
+cargo llvm-cov --workspace --all-features --summary-only --fail-under-lines 80
+uirapia scan . --git-history=auto
 ```
 
 The speculative CI DAG lives in [`.sumex/pipeline.ts`](./.sumex/pipeline.ts) with AppSec policy in [`uirapia.toml`](./uirapia.toml).
 
 ## License
 
-Licensed under the [Apache License, Version 2.0](./LICENSE). See [`NOTICE`](./NOTICE), [`SECURITY.md`](./SECURITY.md), [`GOVERNANCE.md`](./GOVERNANCE.md), and [`AGENTS.md`](./AGENTS.md).
+Licensed under the [Apache License, Version 2.0](./LICENSE). See [`NOTICE`](./NOTICE), [`SECURITY.md`](./SECURITY.md), [`GOVERNANCE.md`](./GOVERNANCE.md), [`CONTRIBUTING.md`](./CONTRIBUTING.md), [`CODE_OF_CONDUCT.md`](./CODE_OF_CONDUCT.md), [`ROADMAP.md`](./ROADMAP.md), [`CHANGELOG.md`](./CHANGELOG.md), and [`AGENTS.md`](./AGENTS.md).

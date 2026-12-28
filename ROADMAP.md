@@ -7,12 +7,12 @@ Quatiara evolves across the five phases of the IbitusOS engineering roadmap whil
 ## Phase 0 — Contract Freeze & Governance (Completed — `v0.1.0`)
 - [x] Complete `ibitus.v0` Protobuf surface (`Node`, `Cotis`, `Aron`, `Pisan`, `Inspect`, `Pisasu`, `Storage`).
 - [x] Define WASI 0.3 (`ibitus:cotis@0.1.0`) WIT world and Cedar default-deny policy schema.
-- [x] Ratify Threat Model and ADRs `0001–0008` (including `OpenDebugSession` and static docs portal).
+- [x] Ratify Threat Model and ADRs `0001–0007` (initial architecture and static docs portal).
 - [x] Validate reproducible Rust crate codegen (`tonic`/`prost`), `cargo deny`, coverage `>= 80%`, and zero SAST findings.
 
 ## Phase 1 — Control Plane & `v0.2.0` Substrate Contracts (Current — `v0.2.0`)
 - [x] Stabilize `NodeService` and `PisasuService` wire semantics for PoC-1 and Dogfood (`oquenad` over PQ-mTLS UDS/TCP and `ibctl`).
-- [x] Add `v0.2.0` contracts for Day-0 seed, `NodeConfig`, `WatchEvents`, hardware/telemetry health, signed policy bundles & break-glass overrides, TPM remote attestation, LUKS2 escrow, `sysext`/OTA, cryptographic wipe, and `OpenDebugSession`.
+- [x] Add `v0.2.0` contracts and `ADR-0008` for Day-0 seed, `NodeConfig`, `WatchEvents`, hardware/telemetry health, signed policy bundles & break-glass overrides, TPM remote attestation, LUKS2 escrow, `sysext`/OTA, cryptographic wipe, and `OpenDebugSession`.
 - [x] Harden PQ-TLS mTLS transport, pure SPIFFE SVIDs, reloadable certs, immutable Cedar `forbid` rules, and shared field-bound validators.
 - [x] Migrate CI/release packaging/Scorecard/SARIF scripts to Sumex CI (retiring redundant `ci.yml`).
 - [ ] Add `buf` lint/breaking-change detection and `cargo-semver-checks` in CI (`v0.3.0`).
