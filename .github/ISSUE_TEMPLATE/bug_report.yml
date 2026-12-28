@@ -20,7 +20,9 @@ body:
         - policy/cedar (Cedar schema & default-deny rules)
         - src/spiffe.rs (SPIFFE ID validator)
         - src/policy.rs (Cedar evaluator)
-        - docs/ (Architecture, Threat Model, ADRs)
+        - src/transport.rs (PQ-TLS 1.3 mTLS client connector)
+        - src/validation.rs (Shared workload/command/env/mount bounds)
+        - docs/ (Architecture, Threat Model, ADRs, Crate guide)
     validations:
       required: true
   - type: textarea
