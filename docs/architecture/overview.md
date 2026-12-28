@@ -4,6 +4,11 @@
 
 **IbitusOS** is an immutable, API-first, zero-root distributed server operating system synthesizing **Aurae** (Rust control plane, gRPC/Protobuf contracts, SPIFFE/mTLS down to the socket layer, *Principle of Least Awareness*, isolation units called **Cotes**) with **Plan 9** primitives (per-process private namespaces, location transparency, isolated `factotum` secret custody, elimination of global `root`) without adopting 9P lockstep I/O or untyped `/dev/ctl` files.
 
+> **Design lineage:**
+> - **Aurae & Plan 9:** Adapts Aurae's *Cells* → **Cotes** and *Least Awareness* alongside Plan 9's `rfork`/`bind` and `factotum(4)` — rejecting `9P2000.L`, `/dev/ctl`, and embedded Deno in PID 1.
+> - **Oxide `steno` & Talos/Bottlerocket:** `tecus` applies Oxide's transactional saga pattern (reverse undo on crash); `ipisd` avoids monolithic PID 1 (`machined #12822`), and `Debug Cotis` replaces `sheltie`.
+> - **`systemd-boot` / `sysext` (no `systemd` PID 1):** Reuses standalone UEFI `+3` auto-rollback and read-only `/usr` extension images while `ipisd` owns PID 1. See [Architectural Lineage](https://fike.github.io/ibitus-os/docs/explanation/architecture-and-two-horizons.html#architectural-lineage-concepts-borrowed--reshaped).
+
 ## Two-Horizon Substrate Strategy
 
 1. **Horizon 1 (Linux Substrate — `v0.2.0` Verified Foundation + Phases 2–3):**
