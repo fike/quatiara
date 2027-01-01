@@ -430,6 +430,7 @@ mod tests {
                 gateway: "10.0.0.1".to_owned(),
                 metric: 100,
             }],
+            ..Default::default()
         };
         assert_eq!(
             ConfigureInterfaceRequest::decode(iface.encode_to_vec().as_slice())
@@ -795,5 +796,37 @@ mod tests {
             GetTopologyResponse::decode(topo.encode_to_vec().as_slice()).unwrap(),
             topo
         );
+
+        {
+            use crate::v0::{
+                BondConfig, BondMode, BondXmitHashPolicy, BridgeConfig, ConfigureInterfaceRequest,
+                LinkKind, VrfConfig,
+            };
+
+            let bond_req = ConfigureInterfaceRequest {
+                name: "bond0".to_owned(),
+                mtu: 9000,
+                link_kind: LinkKind::Bond as i32,
+                bond: Some(BondConfig {
+                    mode: BondMode::Ieee8023ad as i32,
+                    miimon_ms: 100,
+                    xmit_hash_policy: BondXmitHashPolicy::Layer34 as i32,
+                    lacp_rate_fast: true,
+                    min_links: 1,
+                }),
+                slave_interfaces: vec!["eth0".to_owned(), "eth1".to_owned()],
+                master_interface: "vrf-prod".to_owned(),
+                bridge: Some(BridgeConfig {
+                    stp_enabled: false,
+                    vlan_filtering: true,
+                }),
+                vrf: Some(VrfConfig { table_id: 100 }),
+                ..Default::default()
+            };
+            assert_eq!(
+                ConfigureInterfaceRequest::decode(bond_req.encode_to_vec().as_slice()).unwrap(),
+                bond_req
+            );
+        }
     }
 }

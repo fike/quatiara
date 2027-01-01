@@ -33,6 +33,46 @@ message StaticRoute {
   uint32 metric = 3;
 }
 
+enum LinkKind {
+  LINK_KIND_UNSPECIFIED = 0;
+  LINK_KIND_PHYSICAL = 1;
+  LINK_KIND_VLAN = 2;
+  LINK_KIND_BOND = 3;
+  LINK_KIND_BRIDGE = 4;
+  LINK_KIND_VRF = 5;
+}
+
+enum BondMode {
+  BOND_MODE_UNSPECIFIED = 0;
+  BOND_MODE_ACTIVE_BACKUP = 1;
+  BOND_MODE_BALANCE_XOR = 2;
+  BOND_MODE_IEEE_802_3AD = 4;
+}
+
+enum BondXmitHashPolicy {
+  BOND_XMIT_HASH_POLICY_UNSPECIFIED = 0;
+  BOND_XMIT_HASH_POLICY_LAYER2 = 1;
+  BOND_XMIT_HASH_POLICY_LAYER2_3 = 2;
+  BOND_XMIT_HASH_POLICY_LAYER3_4 = 3;
+}
+
+message BondConfig {
+  BondMode mode = 1;
+  uint32 miimon_ms = 2;
+  BondXmitHashPolicy xmit_hash_policy = 3;
+  bool lacp_rate_fast = 4;
+  uint32 min_links = 5;
+}
+
+message BridgeConfig {
+  bool stp_enabled = 1;
+  bool vlan_filtering = 2;
+}
+
+message VrfConfig {
+  uint32 table_id = 1;
+}
+
 message ConfigureInterfaceRequest {
   string name = 1;
   uint32 mtu = 2;
@@ -42,6 +82,12 @@ message ConfigureInterfaceRequest {
   bool slaac_v6 = 6;
   repeated string dns_servers = 7;
   repeated StaticRoute static_routes = 8;
+  LinkKind link_kind = 9;
+  BondConfig bond = 10;
+  BridgeConfig bridge = 11;
+  VrfConfig vrf = 12;
+  repeated string slave_interfaces = 13;
+  string master_interface = 14;
 }
 
 message ConfigureInterfaceResponse {
