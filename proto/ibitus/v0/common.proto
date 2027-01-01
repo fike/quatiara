@@ -79,3 +79,12 @@ message SystemCotisStatus {
   uint64 memory_current_bytes = 5;
   HealthStatus health = 6;
 }
+
+// Mount propagation mode permitted for private workload mounts.
+// RSLAVE and RSHARED are restricted strictly to policy-allowlisted storage plugin paths.
+enum MountPropagation {
+  MOUNT_PROPAGATION_UNSPECIFIED = 0;
+  MOUNT_PROPAGATION_PRIVATE = 1;
+  MOUNT_PROPAGATION_RSLAVE = 2;
+  MOUNT_PROPAGATION_RSHARED = 3;
+}

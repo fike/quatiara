@@ -60,6 +60,8 @@ pub enum Action {
     CotisRead,
     /// Allocate, start, stop, freeze, thaw, or snapshot Workload Cotes.
     CotisManage,
+    /// Execute commands, attach stdio, stream logs, or forward loopback ports inside a workload Cotis.
+    CotisExec,
     /// Attach an ephemeral Debug Cotis (strictly bounded by TTL and non-system guardrails).
     CotisDebug,
     /// Read trust bundle, attestation status, and clock readiness from `arond`.
@@ -105,6 +107,7 @@ impl Action {
             Self::HardwareRead => "HardwareRead",
             Self::CotisRead => "CotisRead",
             Self::CotisManage => "CotisManage",
+            Self::CotisExec => "CotisExec",
             Self::CotisDebug => "CotisDebug",
             Self::AronRead => "AronRead",
             Self::AronAttest => "AronAttest",
@@ -1569,5 +1572,126 @@ permit (
                     .allowed
             );
         }
+    }
+
+    #[test]
+    fn v030_cotis_exec_and_hardware_read_enforce_least_privilege_and_forbids() {
+        let eval = PolicyEvaluator::new_default().unwrap();
+        let allow_all = PolicyEvaluator::from_sources(
+            DEFAULT_SCHEMA_SRC,
+            "permit(principal, action, resource);",
+        )
+        .unwrap();
+        let node = TargetResource::node("node-01", TRUST_DOMAIN);
+        let host_node = TargetResource::Node {
+            id: "host".to_owned(),
+            trust_domain: TRUST_DOMAIN.to_owned(),
+            is_host_root: true,
+        };
+        let workload = TargetResource::workload_cotis("app-01", TRUST_DOMAIN);
+        let system = TargetResource::system_cotis("arond", TRUST_DOMAIN);
+        let host_cotis = TargetResource::Cotis {
+            id: "host".to_owned(),
+            trust_domain: TRUST_DOMAIN.to_owned(),
+            is_system_cotis: false,
+            is_host_root: true,
+        };
+        let op = principal("/role/operator/alice");
+        let auditor = principal("/role/auditor/bob");
+        let updater = principal("/role/updater/ci");
+        let debugger = principal("/role/debugger/oncall");
+        let unknown = principal("/workload/app-01");
+        let foreign_op = SpiffeId::parse("spiffe://other.example/role/operator/mallory").unwrap();
+
+        // CotisExec: operator only on workload Cotis; forbidden on SystemCotis, host_root, foreign.
+        assert!(
+            eval.authorize_spiffe_principal(
+                &op,
+                Action::CotisExec,
+                &workload,
+                RequestContext::none()
+            )
+            .unwrap()
+            .allowed
+        );
+        for denied in [&auditor, &updater, &debugger, &unknown, &foreign_op] {
+            assert!(
+                !eval
+                    .authorize_spiffe_principal(
+                        denied,
+                        Action::CotisExec,
+                        &workload,
+                        RequestContext::none()
+                    )
+                    .unwrap()
+                    .allowed,
+                "principal {denied} must be denied CotisExec"
+            );
+        }
+        for target in [&system, &host_cotis] {
+            assert!(
+                !allow_all
+                    .authorize_spiffe_principal(
+                        &op,
+                        Action::CotisExec,
+                        target,
+                        RequestContext::none()
+                    )
+                    .unwrap()
+                    .allowed,
+                "immutable forbid must block CotisExec on {target:?}"
+            );
+        }
+        assert!(
+            !allow_all
+                .authorize_spiffe_principal(
+                    &foreign_op,
+                    Action::CotisExec,
+                    &workload,
+                    RequestContext::none()
+                )
+                .unwrap()
+                .allowed
+        );
+
+        // HardwareRead: operator, auditor, debugger allowed on Node; updater, unknown, foreign, host_root denied.
+        for allowed in [&op, &auditor, &debugger] {
+            assert!(
+                eval.authorize_spiffe_principal(
+                    allowed,
+                    Action::HardwareRead,
+                    &node,
+                    RequestContext::none()
+                )
+                .unwrap()
+                .allowed,
+                "principal {allowed} must be allowed HardwareRead"
+            );
+        }
+        for denied in [&updater, &unknown, &foreign_op] {
+            assert!(
+                !eval
+                    .authorize_spiffe_principal(
+                        denied,
+                        Action::HardwareRead,
+                        &node,
+                        RequestContext::none()
+                    )
+                    .unwrap()
+                    .allowed,
+                "principal {denied} must be denied HardwareRead"
+            );
+        }
+        assert!(
+            !allow_all
+                .authorize_spiffe_principal(
+                    &op,
+                    Action::HardwareRead,
+                    &host_node,
+                    RequestContext::none()
+                )
+                .unwrap()
+                .allowed
+        );
     }
 }

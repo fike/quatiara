@@ -40,6 +40,7 @@ permit (
     action in [
         Ibitus::Action::"CotisRead",
         Ibitus::Action::"CotisManage",
+        Ibitus::Action::"CotisExec",
         Ibitus::Action::"CotisDebug",
         Ibitus::Action::"AronMintJwt",
         Ibitus::Action::"InspectCapture",

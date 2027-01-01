@@ -15,18 +15,20 @@ use quatiara::transport::{
 use quatiara::v0::{PrivateMount, ResourceLimits};
 use quatiara::validation::{
     validate_attestation_nonce, validate_debug_ttl_seconds, validate_grace_seconds, validate_mtu,
-    validate_pcr_mask, validate_private_mounts, validate_resource_limits, validate_sha256_hex,
-    validate_tail_lines, validate_vlan_id, validate_workload_command, validate_workload_env,
+    validate_pcr_mask, validate_port, validate_private_mounts, validate_prune_thresholds,
+    validate_resource_limits, validate_sha256_hex, validate_tail_lines, validate_vlan_id,
+    validate_workload_command, validate_workload_env,
 };
 
 static DEFAULT_EVALUATOR: LazyLock<PolicyEvaluator> =
     LazyLock::new(|| PolicyEvaluator::new_default().expect("default policy must compile"));
 
-const ACTIONS: [Action; 16] = [
+const ACTIONS: [Action; 17] = [
     Action::NodeRead,
     Action::NodeAdmin,
     Action::CotisRead,
     Action::CotisManage,
+    Action::CotisExec,
     Action::CotisDebug,
     Action::AronRead,
     Action::AronMintJwt,
@@ -96,7 +98,11 @@ fuzz_target!(|data: &[u8]| {
             );
             if matches!(
                 action,
-                Action::CotisDebug | Action::CotisManage | Action::AronMintJwt | Action::InspectCapture
+                Action::CotisDebug
+                    | Action::CotisExec
+                    | Action::CotisManage
+                    | Action::AronMintJwt
+                    | Action::InspectCapture
             ) && target_is_node
             {
                 assert!(
@@ -131,6 +137,7 @@ fuzz_target!(|data: &[u8]| {
                             | Action::PisanManage
                             | Action::StorageManage
                             | Action::CotisManage
+                            | Action::CotisExec
                             | Action::CotisDebug
                             | Action::AronMintJwt
                             | Action::InspectCapture
@@ -206,6 +213,8 @@ fuzz_target!(|data: &[u8]| {
     let _ = validate_mtu(n);
     let _ = validate_debug_ttl_seconds(n);
     let _ = validate_pcr_mask(n);
+    let _ = validate_port(n);
+    let _ = validate_prune_thresholds(u32::from(data[0]), u32::from(data[1]));
     let _ = validate_attestation_nonce(payload);
     let _ = validate_resource_limits(&ResourceLimits {
         memory_max_bytes: u64::from(n),
@@ -227,6 +236,7 @@ fuzz_target!(|data: &[u8]| {
                     destination: dst.to_owned(),
                     read_only: (data[0] & 1) != 0,
                     virtio_fs_dax: (data[1] & 1) != 0,
+                    propagation: i32::from(data[3] & 0x07),
                 }],
                 (data[2] & 1) != 0,
             );
