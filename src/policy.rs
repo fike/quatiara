@@ -60,8 +60,6 @@ pub enum Action {
     CotisRead,
     /// Allocate, start, stop, freeze, thaw, or snapshot Workload Cotes.
     CotisManage,
-    /// Execute commands, attach stdio, stream logs, or forward loopback ports inside a workload Cotis.
-    CotisExec,
     /// Attach an ephemeral Debug Cotis (strictly bounded by TTL and non-system guardrails).
     CotisDebug,
     /// Read trust bundle, attestation status, and clock readiness from `arond`.
@@ -92,6 +90,8 @@ pub enum Action {
     StorageManage,
     /// Wrap and export a LUKS2 recovery key escrow blob.
     StorageRecoveryEscrow,
+    /// Execute commands, attach stdio, stream logs, or forward loopback ports inside a workload Cotis.
+    CotisExec,
 }
 
 impl Action {

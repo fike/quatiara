@@ -45,7 +45,11 @@ if command -v buf >/dev/null 2>&1; then
   buf lint
   if [[ "$HAS_BASELINE" -eq 1 ]]; then
     echo "==> Running buf breaking against ${BASELINE_REF}"
-    buf breaking --against ".git#ref=${BASELINE_REF}"
+    if git cat-file -e "${BASELINE_REF}:buf.yaml" 2>/dev/null; then
+      buf breaking --against ".git#ref=${BASELINE_REF}"
+    else
+      buf breaking --against ".git#ref=${BASELINE_REF},subdir=proto"
+    fi
   else
     echo "[info] baseline ref '${BASELINE_REF}' not present in checkout; skipped buf breaking"
   fi
