@@ -13,6 +13,7 @@ service StorageService {
   rpc DeleteVolume(DeleteVolumeRequest) returns (DeleteVolumeResponse);
   rpc ListVolumes(ListVolumesRequest) returns (ListVolumesResponse);
   rpc EscrowRecoveryKey(EscrowRecoveryKeyRequest) returns (EscrowRecoveryKeyResponse);
+  rpc GetStorageDiskUsage(GetStorageDiskUsageRequest) returns (GetStorageDiskUsageResponse);
 }
 
 message GetStatePartitionStatusRequest {}
@@ -49,6 +50,9 @@ message ImageRecord {
   uint64 pulled_unix_ms = 4;
   bool signature_verified = 5;
   string verified_signer = 6;
+  repeated string layer_digests = 7;
+  uint64 unique_size_bytes = 8;
+  uint64 last_used_unix_ms = 9;
 }
 
 message PullImageResponse {
@@ -63,11 +67,16 @@ message ListImagesResponse {
 
 message PruneImagesRequest {
   bool unused_only = 1;
+  uint64 min_age_seconds = 2;
+  uint64 target_reclaim_bytes = 3;
+  uint32 high_threshold_percent = 4;
+  uint32 low_threshold_percent = 5;
 }
 
 message PruneImagesResponse {
   uint64 reclaimed_bytes = 1;
   uint32 removed_count = 2;
+  repeated string removed_digests = 3;
 }
 
 message VolumeRecord {
@@ -109,4 +118,21 @@ message EscrowRecoveryKeyResponse {
   string key_fingerprint_sha256 = 2;
   uint32 luks_keyslot = 3;
   uint64 created_unix_ms = 4;
+}
+
+message LayerUsageRecord {
+  string digest_sha256 = 1;
+  uint64 size_bytes = 2;
+  uint32 ref_count = 3;
+}
+
+message GetStorageDiskUsageRequest {}
+
+message GetStorageDiskUsageResponse {
+  uint64 total_bytes = 1;
+  uint64 used_bytes = 2;
+  uint64 free_bytes = 3;
+  uint64 image_store_bytes = 4;
+  uint64 unique_layer_bytes = 5;
+  repeated LayerUsageRecord layers = 6;
 }

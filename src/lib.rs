@@ -372,6 +372,7 @@ mod tests {
             pulled_unix_ms: 55,
             signature_verified: true,
             verified_signer: "ci@ibitus.internal".to_owned(),
+            ..Default::default()
         };
         assert!(
             ImageRecord::decode(img.encode_to_vec().as_slice())
@@ -493,6 +494,306 @@ mod tests {
         assert_eq!(
             DebugSessionOutput::decode(out.encode_to_vec().as_slice()).unwrap(),
             out
+        );
+    }
+
+    #[test]
+    fn proto_roundtrip_preserves_v030_cri_and_hardware_contracts() {
+        use crate::v0::{
+            AttachCotisInput, AttachCotisOpen, AttachCotisOutput, CotisBlkioStats, CotisCpuStats,
+            CotisLogEntry, CotisLogStream, CotisMemoryStats, CotisNetworkStats, CotisStats,
+            CpuInfo, ExecCotisInput, ExecCotisOpen, ExecCotisOutput, ExecCotisResize,
+            GetCotisStatsResponse, GetHardwareInventoryResponse, GetStorageDiskUsageResponse,
+            GetTopologyResponse, ImageRecord, LayerUsageRecord, ListCotisStatsResponse,
+            MountPropagation, NicHardwareInfo, NumaDistance, NumaNodeTopology, NvmeDeviceInfo,
+            PciDeviceInfo, PortForwardCotisInput, PortForwardCotisOpen, PortForwardCotisOutput,
+            PrivateMount, PruneImagesRequest, PruneImagesResponse, SmbiosInfo,
+            StreamCotisLogsRequest, attach_cotis_input, attach_cotis_output, exec_cotis_input,
+            exec_cotis_output, port_forward_cotis_input, port_forward_cotis_output,
+        };
+
+        let spec = CotisSpec {
+            cotis_id: "child-01".to_owned(),
+            parent_cotis_id: "sandbox-01".to_owned(),
+            mounts: vec![PrivateMount {
+                source: "/var/lib/ibitus/volumes/csi/v1".to_owned(),
+                destination: "/csi".to_owned(),
+                read_only: false,
+                virtio_fs_dax: false,
+                propagation: MountPropagation::Rshared as i32,
+            }],
+            ..Default::default()
+        };
+        let dec_spec = CotisSpec::decode(spec.encode_to_vec().as_slice()).unwrap();
+        assert_eq!(dec_spec.parent_cotis_id, "sandbox-01");
+        assert_eq!(
+            dec_spec.mounts[0].propagation,
+            MountPropagation::Rshared as i32
+        );
+
+        let exec_in = ExecCotisInput {
+            frame: Some(exec_cotis_input::Frame::Open(ExecCotisOpen {
+                cotis_id: "c1".to_owned(),
+                command: vec!["/app".to_owned()],
+                tty: true,
+                stdin: true,
+                stdout: true,
+                stderr: false,
+                timeout_seconds: 30,
+                cols: 80,
+                rows: 24,
+            })),
+        };
+        assert_eq!(
+            ExecCotisInput::decode(exec_in.encode_to_vec().as_slice()).unwrap(),
+            exec_in
+        );
+        let exec_out = ExecCotisOutput {
+            frame: Some(exec_cotis_output::Frame::ExitCode(0)),
+        };
+        assert_eq!(
+            ExecCotisOutput::decode(exec_out.encode_to_vec().as_slice()).unwrap(),
+            exec_out
+        );
+
+        let att_in = AttachCotisInput {
+            frame: Some(attach_cotis_input::Frame::Open(AttachCotisOpen {
+                cotis_id: "c1".to_owned(),
+                tty: false,
+                stdin: true,
+                stdout: true,
+                stderr: true,
+                cols: 0,
+                rows: 0,
+            })),
+        };
+        assert_eq!(
+            AttachCotisInput::decode(att_in.encode_to_vec().as_slice()).unwrap(),
+            att_in
+        );
+        let att_rsz = AttachCotisInput {
+            frame: Some(attach_cotis_input::Frame::Resize(ExecCotisResize {
+                cols: 120,
+                rows: 40,
+            })),
+        };
+        assert_eq!(
+            AttachCotisInput::decode(att_rsz.encode_to_vec().as_slice()).unwrap(),
+            att_rsz
+        );
+        let att_out = AttachCotisOutput {
+            frame: Some(attach_cotis_output::Frame::AuditEventId("ev1".to_owned())),
+        };
+        assert_eq!(
+            AttachCotisOutput::decode(att_out.encode_to_vec().as_slice()).unwrap(),
+            att_out
+        );
+
+        let log_req = StreamCotisLogsRequest {
+            cotis_id: "c1".to_owned(),
+            follow: true,
+            tail_lines: 100,
+            since_unix_ms: 42,
+        };
+        assert_eq!(
+            StreamCotisLogsRequest::decode(log_req.encode_to_vec().as_slice()).unwrap(),
+            log_req
+        );
+        let log_entry = CotisLogEntry {
+            timestamp_unix_ms: 43,
+            stream: CotisLogStream::Stdout as i32,
+            message: b"ok\n".to_vec(),
+            partial: false,
+        };
+        assert_eq!(
+            CotisLogEntry::decode(log_entry.encode_to_vec().as_slice()).unwrap(),
+            log_entry
+        );
+
+        let pf_in = PortForwardCotisInput {
+            frame: Some(port_forward_cotis_input::Frame::Open(
+                PortForwardCotisOpen {
+                    cotis_id: "c1".to_owned(),
+                    target_port: 8080,
+                },
+            )),
+        };
+        assert_eq!(
+            PortForwardCotisInput::decode(pf_in.encode_to_vec().as_slice()).unwrap(),
+            pf_in
+        );
+        let pf_out = PortForwardCotisOutput {
+            frame: Some(port_forward_cotis_output::Frame::Data(b"hi".to_vec())),
+        };
+        assert_eq!(
+            PortForwardCotisOutput::decode(pf_out.encode_to_vec().as_slice()).unwrap(),
+            pf_out
+        );
+
+        let stats = CotisStats {
+            cotis_id: "c1".to_owned(),
+            timestamp_unix_ms: 99,
+            cpu: Some(CotisCpuStats {
+                usage_nanos: 1000,
+                user_nanos: 600,
+                system_nanos: 400,
+                throttled_periods: 1,
+                throttled_nanos: 50,
+            }),
+            memory: Some(CotisMemoryStats {
+                current_bytes: 4096,
+                working_set_bytes: 2048,
+                rss_bytes: 1024,
+                cache_bytes: 512,
+                oom_kills: 0,
+            }),
+            pids_current: 3,
+            blkio: Some(CotisBlkioStats {
+                read_bytes: 10,
+                write_bytes: 20,
+                read_ops: 1,
+                write_ops: 2,
+            }),
+            network: Some(CotisNetworkStats {
+                rx_bytes: 100,
+                tx_bytes: 200,
+                rx_packets: 1,
+                tx_packets: 2,
+                rx_errors: 0,
+                tx_errors: 0,
+            }),
+        };
+        let stats_resp = GetCotisStatsResponse {
+            stats: Some(stats.clone()),
+        };
+        assert_eq!(
+            GetCotisStatsResponse::decode(stats_resp.encode_to_vec().as_slice()).unwrap(),
+            stats_resp
+        );
+        let list_stats = ListCotisStatsResponse { stats: vec![stats] };
+        assert_eq!(
+            ListCotisStatsResponse::decode(list_stats.encode_to_vec().as_slice()).unwrap(),
+            list_stats
+        );
+
+        let img = ImageRecord {
+            image_ref: "oci://r/a@sha256:00".to_owned(),
+            digest_sha256: "a".repeat(64),
+            size_bytes: 100,
+            pulled_unix_ms: 1,
+            signature_verified: true,
+            verified_signer: "sig".to_owned(),
+            layer_digests: vec!["b".repeat(64)],
+            unique_size_bytes: 60,
+            last_used_unix_ms: 2,
+        };
+        assert_eq!(
+            ImageRecord::decode(img.encode_to_vec().as_slice()).unwrap(),
+            img
+        );
+        let prune_req = PruneImagesRequest {
+            unused_only: true,
+            min_age_seconds: 3600,
+            target_reclaim_bytes: 1024,
+            high_threshold_percent: 85,
+            low_threshold_percent: 70,
+        };
+        assert_eq!(
+            PruneImagesRequest::decode(prune_req.encode_to_vec().as_slice()).unwrap(),
+            prune_req
+        );
+        let prune_resp = PruneImagesResponse {
+            reclaimed_bytes: 500,
+            removed_count: 1,
+            removed_digests: vec!["c".repeat(64)],
+        };
+        assert_eq!(
+            PruneImagesResponse::decode(prune_resp.encode_to_vec().as_slice()).unwrap(),
+            prune_resp
+        );
+        let du = GetStorageDiskUsageResponse {
+            total_bytes: 1000,
+            used_bytes: 400,
+            free_bytes: 600,
+            image_store_bytes: 200,
+            unique_layer_bytes: 150,
+            layers: vec![LayerUsageRecord {
+                digest_sha256: "d".repeat(64),
+                size_bytes: 150,
+                ref_count: 2,
+            }],
+        };
+        assert_eq!(
+            GetStorageDiskUsageResponse::decode(du.encode_to_vec().as_slice()).unwrap(),
+            du
+        );
+
+        let inv = GetHardwareInventoryResponse {
+            smbios: Some(SmbiosInfo {
+                manufacturer: "Acme".to_owned(),
+                product_name: "Srv1".to_owned(),
+                serial_number: "SN1".to_owned(),
+                bios_version: "1.0".to_owned(),
+                board_name: "B1".to_owned(),
+            }),
+            cpu: Some(CpuInfo {
+                model_name: "EPYC".to_owned(),
+                logical_cpus: 32,
+                physical_cores: 16,
+                sockets: 1,
+                numa_nodes: 2,
+            }),
+            memory_total_bytes: 68_719_476_736,
+            pci_devices: vec![PciDeviceInfo {
+                address: "0000:01:00.0".to_owned(),
+                vendor_id: "10de".to_owned(),
+                device_id: "2684".to_owned(),
+                class_code: "030000".to_owned(),
+                driver: "vfio-pci".to_owned(),
+                numa_node: 0,
+                is_gpu: true,
+                model_name: "GPU".to_owned(),
+            }],
+            nics: vec![NicHardwareInfo {
+                name: "eth0".to_owned(),
+                pci_address: "0000:02:00.0".to_owned(),
+                mac_address: "02:00:00:00:00:01".to_owned(),
+                speed_mbps: 25_000,
+                link_up: true,
+                sriov_total_vfs: 64,
+                sriov_num_vfs: 8,
+                numa_node: 0,
+            }],
+            nvme_devices: vec![NvmeDeviceInfo {
+                controller_name: "nvme0".to_owned(),
+                pci_address: "0000:03:00.0".to_owned(),
+                model: "SSD".to_owned(),
+                firmware_version: "FW1".to_owned(),
+                serial: "NS1".to_owned(),
+                capacity_bytes: 1_000_000_000_000,
+                namespace_count: 1,
+                numa_node: 1,
+            }],
+        };
+        assert_eq!(
+            GetHardwareInventoryResponse::decode(inv.encode_to_vec().as_slice()).unwrap(),
+            inv
+        );
+        let topo = GetTopologyResponse {
+            numa_nodes: vec![NumaNodeTopology {
+                node_id: 0,
+                cpu_ids: vec![0, 1],
+                memory_bytes: 34_359_738_368,
+                distances: vec![NumaDistance {
+                    target_node: 1,
+                    distance: 20,
+                }],
+                pci_addresses: vec!["0000:01:00.0".to_owned()],
+            }],
+        };
+        assert_eq!(
+            GetTopologyResponse::decode(topo.encode_to_vec().as_slice()).unwrap(),
+            topo
         );
     }
 }

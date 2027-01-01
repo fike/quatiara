@@ -7,7 +7,7 @@ use std::path::Path;
 
 use thiserror::Error;
 
-use crate::v0::{PrivateMount, ResourceLimits};
+use crate::v0::{MountPropagation, PrivateMount, ResourceLimits};
 
 /// Maximum permitted graceful stop timeout (`StopCotisRequest.grace_seconds`).
 pub const MAX_GRACE_SECONDS: u32 = 300;
@@ -156,6 +156,9 @@ pub const ALLOWED_MOUNT_SOURCE_PREFIXES: &[&str] = &[
 /// Host source directory prefixes that must always be mounted read-only.
 pub const READ_ONLY_MOUNT_SOURCE_PREFIXES: &[&str] =
     &["/var/lib/ibitus/images/", "/var/lib/ibitus/shared/"];
+
+/// Host source directory prefixes eligible for `RSLAVE`/`RSHARED` CSI mount propagation.
+pub const ALLOWED_CSI_PROPAGATION_PREFIXES: &[&str] = &["/var/lib/ibitus/volumes/csi/"];
 
 /// Sensitive host source path prefixes unconditionally prohibited for workload mounts.
 pub const PROHIBITED_MOUNT_SOURCE_PREFIXES: &[&str] = &[
@@ -329,6 +332,59 @@ pub fn validate_pcr_mask(mask: u32) -> Result<u32, ValidationError> {
         });
     }
     Ok(mask)
+}
+
+/// Validates a TCP/UDP target port is within `1..=65535`.
+pub fn validate_port(port: u32) -> Result<u16, ValidationError> {
+    if port == 0 || port > u32::from(u16::MAX) {
+        return Err(ValidationError::OutOfRange {
+            field: "target_port",
+            value: port.to_string(),
+            range: "1..=65535",
+        });
+    }
+    u16::try_from(port).map_err(|_| ValidationError::OutOfRange {
+        field: "target_port",
+        value: port.to_string(),
+        range: "1..=65535",
+    })
+}
+
+/// Validates OCI image GC disk-pressure percentage thresholds (`0..=100`, `low <= high`, and
+/// `high` must be set whenever `low` is non-zero).
+pub fn validate_prune_thresholds(
+    high_percent: u32,
+    low_percent: u32,
+) -> Result<(), ValidationError> {
+    if high_percent > 100 {
+        return Err(ValidationError::OutOfRange {
+            field: "high_threshold_percent",
+            value: high_percent.to_string(),
+            range: "0..=100",
+        });
+    }
+    if low_percent > 100 {
+        return Err(ValidationError::OutOfRange {
+            field: "low_threshold_percent",
+            value: low_percent.to_string(),
+            range: "0..=100",
+        });
+    }
+    if low_percent > 0 && high_percent == 0 {
+        return Err(ValidationError::OutOfRange {
+            field: "high_threshold_percent",
+            value: high_percent.to_string(),
+            range: "1..=100 when low_threshold_percent > 0",
+        });
+    }
+    if low_percent > high_percent {
+        return Err(ValidationError::OutOfRange {
+            field: "low_threshold_percent",
+            value: low_percent.to_string(),
+            range: "0..=high_threshold_percent",
+        });
+    }
+    Ok(())
 }
 
 /// Validates a SHA-256 digest string is exactly 64 lowercase hexadecimal ASCII characters.
@@ -505,6 +561,18 @@ pub fn validate_private_mounts(
         }
         if mount.virtio_fs_dax && (!mount.read_only || !is_microvm) {
             return Err(err());
+        }
+        let propagation = MountPropagation::try_from(mount.propagation).map_err(|_| err())?;
+        if matches!(
+            propagation,
+            MountPropagation::Rslave | MountPropagation::Rshared
+        ) {
+            let csi_allowed = ALLOWED_CSI_PROPAGATION_PREFIXES
+                .iter()
+                .any(|prefix| mount.source.starts_with(prefix));
+            if !csi_allowed || is_microvm || mount.virtio_fs_dax {
+                return Err(err());
+            }
         }
         if !seen_destinations.insert(mount.destination.as_str()) {
             return Err(ValidationError::InvalidMount(format!(
@@ -849,12 +917,14 @@ mod tests {
             destination: "/data".to_owned(),
             read_only: false,
             virtio_fs_dax: false,
+            propagation: MountPropagation::Private as i32,
         };
         let valid_shared_dax = PrivateMount {
             source: "/var/lib/ibitus/shared/models".to_owned(),
             destination: "/models".to_owned(),
             read_only: true,
             virtio_fs_dax: true,
+            propagation: MountPropagation::Unspecified as i32,
         };
         assert_eq!(
             validate_private_mounts(&[valid_vol.clone(), valid_shared_dax.clone()], true),
@@ -880,6 +950,7 @@ mod tests {
                     destination: "/img".to_owned(),
                     read_only: false,
                     virtio_fs_dax: false,
+                    propagation: MountPropagation::Unspecified as i32,
                 }],
                 true
             )
@@ -905,6 +976,7 @@ mod tests {
                             destination: dst.to_owned(),
                             read_only: true,
                             virtio_fs_dax: false,
+                            propagation: MountPropagation::Unspecified as i32,
                         }],
                         true
                     ),
@@ -925,6 +997,7 @@ mod tests {
                 destination: format!("/mnt/v{i}"),
                 read_only: true,
                 virtio_fs_dax: false,
+                propagation: MountPropagation::Unspecified as i32,
             })
             .collect();
         assert_eq!(validate_private_mounts(&max_mounts, false), Ok(()));
@@ -934,8 +1007,62 @@ mod tests {
             destination: "/mnt/extra".to_owned(),
             read_only: true,
             virtio_fs_dax: false,
+            propagation: MountPropagation::Unspecified as i32,
         });
         assert!(validate_private_mounts(&overflow, false).is_err());
+
+        // CSI mount propagation checks (RSLAVE/RSHARED restricted to non-microVM CSI prefixes).
+        for prop in [
+            MountPropagation::Rslave as i32,
+            MountPropagation::Rshared as i32,
+        ] {
+            let csi_mount = PrivateMount {
+                source: "/var/lib/ibitus/volumes/csi/vol-1".to_owned(),
+                destination: "/csi".to_owned(),
+                read_only: false,
+                virtio_fs_dax: false,
+                propagation: prop,
+            };
+            assert_eq!(
+                validate_private_mounts(std::slice::from_ref(&csi_mount), false),
+                Ok(())
+            );
+            assert!(validate_private_mounts(std::slice::from_ref(&csi_mount), true).is_err());
+            assert!(
+                validate_private_mounts(
+                    &[PrivateMount {
+                        source: "/var/lib/ibitus/volumes/regular".to_owned(),
+                        ..csi_mount.clone()
+                    }],
+                    false
+                )
+                .is_err()
+            );
+            assert!(
+                validate_private_mounts(
+                    &[PrivateMount {
+                        read_only: true,
+                        virtio_fs_dax: true,
+                        ..csi_mount
+                    }],
+                    false
+                )
+                .is_err()
+            );
+        }
+        assert!(
+            validate_private_mounts(
+                &[PrivateMount {
+                    source: "/var/lib/ibitus/volumes/data".to_owned(),
+                    destination: "/bad-prop".to_owned(),
+                    read_only: true,
+                    virtio_fs_dax: false,
+                    propagation: 99,
+                }],
+                false
+            )
+            .is_err()
+        );
 
         // Exact PATH_MAX (4096) mount source & destination boundaries.
         let src_prefix = "/var/lib/ibitus/volumes/";
@@ -951,6 +1078,7 @@ mod tests {
                     destination: exact_dst.clone(),
                     read_only: true,
                     virtio_fs_dax: false,
+                    propagation: MountPropagation::Private as i32,
                 }],
                 false
             ),
@@ -963,6 +1091,7 @@ mod tests {
                     destination: "/ok".to_owned(),
                     read_only: true,
                     virtio_fs_dax: false,
+                    propagation: MountPropagation::Unspecified as i32,
                 }],
                 false
             )
@@ -975,10 +1104,35 @@ mod tests {
                     destination: format!("{exact_dst}b"),
                     read_only: true,
                     virtio_fs_dax: false,
+                    propagation: MountPropagation::Unspecified as i32,
                 }],
                 false
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn validates_port_and_prune_thresholds() {
+        assert!(validate_port(0).is_err());
+        assert_eq!(validate_port(1), Ok(1));
+        assert_eq!(validate_port(65_535), Ok(65_535));
+        assert!(validate_port(65_536).is_err());
+
+        assert_eq!(validate_prune_thresholds(0, 0), Ok(()));
+        assert_eq!(validate_prune_thresholds(85, 0), Ok(()));
+        assert_eq!(validate_prune_thresholds(85, 85), Ok(()));
+        assert_eq!(validate_prune_thresholds(85, 70), Ok(()));
+        assert_eq!(validate_prune_thresholds(100, 100), Ok(()));
+        assert!(validate_prune_thresholds(101, 50).is_err());
+        assert!(validate_prune_thresholds(85, 101).is_err());
+        assert!(matches!(
+            validate_prune_thresholds(0, 50),
+            Err(ValidationError::OutOfRange {
+                field: "high_threshold_percent",
+                ..
+            })
+        ));
+        assert!(validate_prune_thresholds(70, 71).is_err());
     }
 }

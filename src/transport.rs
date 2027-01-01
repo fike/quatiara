@@ -1076,6 +1076,18 @@ mod tests {
         ) -> Result<Response<crate::v0::InstallPolicyBundleResponse>, Status> {
             Err(Status::unimplemented("unused"))
         }
+        async fn get_hardware_inventory(
+            &self,
+            _request: Request<crate::v0::GetHardwareInventoryRequest>,
+        ) -> Result<Response<crate::v0::GetHardwareInventoryResponse>, Status> {
+            Err(Status::unimplemented("unused"))
+        }
+        async fn get_topology(
+            &self,
+            _request: Request<crate::v0::GetTopologyRequest>,
+        ) -> Result<Response<crate::v0::GetTopologyResponse>, Status> {
+            Err(Status::unimplemented("unused"))
+        }
         async fn reset_node(
             &self,
             _request: Request<crate::v0::ResetNodeRequest>,

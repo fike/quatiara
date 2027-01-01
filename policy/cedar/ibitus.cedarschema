@@ -37,7 +37,7 @@ namespace Ibitus {
     }
   };
 
-  action CotisManage, CotisDebug, AronMintJwt, InspectCapture appliesTo {
+  action CotisManage, CotisExec, CotisDebug, AronMintJwt, InspectCapture appliesTo {
     principal: [Principal],
     resource: [Cotis],
     context: {

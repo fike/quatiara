@@ -20,6 +20,12 @@ service CotisService {
   rpc HotplugResources(HotplugResourcesRequest) returns (HotplugResourcesResponse);
   rpc AttachDebugCotis(AttachDebugCotisRequest) returns (AttachDebugCotisResponse);
   rpc OpenDebugSession(stream DebugSessionInput) returns (stream DebugSessionOutput);
+  rpc ExecCotis(stream ExecCotisInput) returns (stream ExecCotisOutput);
+  rpc AttachCotis(stream AttachCotisInput) returns (stream AttachCotisOutput);
+  rpc StreamCotisLogs(StreamCotisLogsRequest) returns (stream CotisLogEntry);
+  rpc PortForwardCotis(stream PortForwardCotisInput) returns (stream PortForwardCotisOutput);
+  rpc GetCotisStats(GetCotisStatsRequest) returns (GetCotisStatsResponse);
+  rpc ListCotisStats(ListCotisStatsRequest) returns (ListCotisStatsResponse);
 }
 
 message PrivateMount {
@@ -28,6 +34,7 @@ message PrivateMount {
   bool read_only = 3;
   // Uses virtio-fs DAX for read-only shared trees inside MicroVMs (never 9P).
   bool virtio_fs_dax = 4;
+  MountPropagation propagation = 5;
 }
 
 message CotisSpec {
@@ -43,6 +50,8 @@ message CotisSpec {
   DiskCacheMode disk_cache_mode = 10;
   SpiffeId workload_spiffe_id = 11;
   bytes trust_attestation = 12;
+  // Optional parent Cotis ID for hierarchical Nested Cotes via cgroup v2 delegation.
+  string parent_cotis_id = 13;
 }
 
 message CotisRecord {
@@ -187,4 +196,164 @@ message DebugSessionOutput {
     int32 exit_code = 3;
     string audit_event_id = 4;
   }
+}
+
+message ExecCotisOpen {
+  string cotis_id = 1;
+  repeated string command = 2;
+  bool tty = 3;
+  bool stdin = 4;
+  bool stdout = 5;
+  bool stderr = 6;
+  uint32 timeout_seconds = 7;
+  uint32 cols = 8;
+  uint32 rows = 9;
+}
+
+message ExecCotisResize {
+  uint32 cols = 1;
+  uint32 rows = 2;
+}
+
+message ExecCotisInput {
+  oneof frame {
+    ExecCotisOpen open = 1;
+    bytes stdin = 2;
+    ExecCotisResize resize = 3;
+    bool close = 4;
+  }
+}
+
+message ExecCotisOutput {
+  oneof frame {
+    bytes stdout = 1;
+    bytes stderr = 2;
+    int32 exit_code = 3;
+    string audit_event_id = 4;
+  }
+}
+
+message AttachCotisOpen {
+  string cotis_id = 1;
+  bool tty = 2;
+  bool stdin = 3;
+  bool stdout = 4;
+  bool stderr = 5;
+  uint32 cols = 6;
+  uint32 rows = 7;
+}
+
+message AttachCotisInput {
+  oneof frame {
+    AttachCotisOpen open = 1;
+    bytes stdin = 2;
+    ExecCotisResize resize = 3;
+    bool close = 4;
+  }
+}
+
+message AttachCotisOutput {
+  oneof frame {
+    bytes stdout = 1;
+    bytes stderr = 2;
+    int32 exit_code = 3;
+    string audit_event_id = 4;
+  }
+}
+
+enum CotisLogStream {
+  COTIS_LOG_STREAM_UNSPECIFIED = 0;
+  COTIS_LOG_STREAM_STDOUT = 1;
+  COTIS_LOG_STREAM_STDERR = 2;
+}
+
+message StreamCotisLogsRequest {
+  string cotis_id = 1;
+  bool follow = 2;
+  uint32 tail_lines = 3;
+  uint64 since_unix_ms = 4;
+}
+
+message CotisLogEntry {
+  uint64 timestamp_unix_ms = 1;
+  CotisLogStream stream = 2;
+  bytes message = 3;
+  bool partial = 4;
+}
+
+message PortForwardCotisOpen {
+  string cotis_id = 1;
+  uint32 target_port = 2;
+}
+
+message PortForwardCotisInput {
+  oneof frame {
+    PortForwardCotisOpen open = 1;
+    bytes data = 2;
+    bool close = 3;
+  }
+}
+
+message PortForwardCotisOutput {
+  oneof frame {
+    bytes data = 1;
+    bool closed = 2;
+    string audit_event_id = 3;
+  }
+}
+
+message CotisCpuStats {
+  uint64 usage_nanos = 1;
+  uint64 user_nanos = 2;
+  uint64 system_nanos = 3;
+  uint64 throttled_periods = 4;
+  uint64 throttled_nanos = 5;
+}
+
+message CotisMemoryStats {
+  uint64 current_bytes = 1;
+  uint64 working_set_bytes = 2;
+  uint64 rss_bytes = 3;
+  uint64 cache_bytes = 4;
+  uint64 oom_kills = 5;
+}
+
+message CotisBlkioStats {
+  uint64 read_bytes = 1;
+  uint64 write_bytes = 2;
+  uint64 read_ops = 3;
+  uint64 write_ops = 4;
+}
+
+message CotisNetworkStats {
+  uint64 rx_bytes = 1;
+  uint64 tx_bytes = 2;
+  uint64 rx_packets = 3;
+  uint64 tx_packets = 4;
+  uint64 rx_errors = 5;
+  uint64 tx_errors = 6;
+}
+
+message CotisStats {
+  string cotis_id = 1;
+  uint64 timestamp_unix_ms = 2;
+  CotisCpuStats cpu = 3;
+  CotisMemoryStats memory = 4;
+  uint32 pids_current = 5;
+  CotisBlkioStats blkio = 6;
+  CotisNetworkStats network = 7;
+}
+
+message GetCotisStatsRequest {
+  string cotis_id = 1;
+}
+
+message GetCotisStatsResponse {
+  CotisStats stats = 1;
+}
+
+message ListCotisStatsRequest {}
+
+message ListCotisStatsResponse {
+  repeated CotisStats stats = 1;
 }
