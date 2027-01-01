@@ -807,6 +807,7 @@ pub async fn connect_mtls_channel(
                                     "TCP transport connect timed out",
                                 )
                             })??;
+                        let _ = raw.set_nodelay(true);
                         let tls = tokio::time::timeout(
                             timeouts.tls_handshake,
                             connector.connect(sni, raw),
