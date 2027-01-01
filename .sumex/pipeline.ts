@@ -28,6 +28,7 @@ export default definePipeline({
     step("shellcheck", {
       command: [
         "shellcheck",
+        "scripts/check-proto-compat.sh",
         "scripts/package-release.sh",
         "scripts/release-check.sh",
         "scripts/run-scorecard.sh",
@@ -51,6 +52,22 @@ export default definePipeline({
       ast_early_cutoff: { enabled: true, languages: ["rust"] },
       distiller: "cargo",
       resources: { vcpus: 4, memory_mb: 4096, timeout_ms: 180000 },
+    }),
+    step("check-feature-matrix", {
+      commands: [
+        ["cargo", "check", "--no-default-features", "--locked"],
+        ["cargo", "check", "--no-default-features", "--features", "policy", "--locked"],
+        ["cargo", "check", "--no-default-features", "--features", "grpc-transport", "--locked"],
+        ["cargo", "check", "--no-default-features", "--features", "client-transport", "--locked"],
+      ],
+      inputs: ["Cargo.toml", "Cargo.lock", "build.rs", "proto/**/*.proto", "wit/**/*", "policy/**/*", "src/**/*.rs"],
+      env_allowlist: ["CARGO_TARGET_DIR"],
+      resources: { vcpus: 4, memory_mb: 4096, timeout_ms: 240000 },
+    }),
+    step("proto-compat", {
+      command: ["./scripts/check-proto-compat.sh", "v0.2.0"],
+      inputs: ["buf.yaml", "proto/**/*.proto", "scripts/check-proto-compat.sh"],
+      resources: { vcpus: 1, memory_mb: 512, timeout_ms: 60000 },
     }),
     step("clippy", {
       depends_on: ["check"],
@@ -98,7 +115,7 @@ export default definePipeline({
     }),
     step("deny-check-fuzz", {
       command: ["cargo", "deny", "--manifest-path", "fuzz/Cargo.toml", "check"],
-      inputs: ["fuzz/Cargo.toml", "fuzz/Cargo.lock", "deny.toml"],
+      inputs: ["fuzz/Cargo.toml", "fuzz/Cargo.lock", "fuzz/deny.toml", "deny.toml"],
       resources: { vcpus: 2, memory_mb: 1024, timeout_ms: 120000 },
     }),
     step("sast-uirapia", {
@@ -229,6 +246,7 @@ export default definePipeline({
         "NOTICE",
         "README.md",
         ".uirapia-baseline.json",
+        "scripts/check-proto-compat.sh",
         "scripts/package-release.sh",
       ],
       resources: { vcpus: 4, memory_mb: 4096, timeout_ms: 300000 },

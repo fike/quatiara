@@ -20,6 +20,7 @@ grpc-transport = ["tonic/router", "tonic/transport"]
 client-transport = [
     "grpc-transport",
     "dep:hyper-util",
+    "dep:libc",
     "dep:rustls",
     "dep:rustls-pki-types",
     "dep:tokio",
@@ -32,6 +33,7 @@ client-transport = [
 [dependencies]
 cedar-policy = { version = "4.15", optional = true }
 hyper-util = { version = "0.1", features = ["tokio"], optional = true }
+libc = { version = "0.2", optional = true }
 prost = "0.14"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "logging", "prefer-post-quantum", "std"], optional = true }
 rustls-pki-types = { version = "1.16", optional = true }

@@ -135,6 +135,12 @@ if [[ -f Cargo.toml ]]; then
     cargo clippy --manifest-path fuzz/Cargo.toml --bins -- -D warnings
   fi
   if [[ "$REPO_ID" == "quatiara" ]]; then
+    ./scripts/check-proto-compat.sh v0.2.0
+    if command -v cargo-semver-checks >/dev/null 2>&1; then
+      cargo semver-checks check-release --baseline-rev v0.2.0
+    else
+      echo "[info] cargo-semver-checks not installed; skipped"
+    fi
     cargo test --no-default-features --locked
     cargo test --workspace --all-features --locked
     RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps

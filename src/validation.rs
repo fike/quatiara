@@ -49,6 +49,14 @@ pub const MAX_ENV_KEY_BYTES: usize = 256;
 pub const MAX_ENV_VALUE_BYTES: usize = 8192;
 /// Maximum permitted number of private mounts per workload Cotis.
 pub const MAX_MOUNTS: usize = 64;
+/// Maximum permitted byte length of a workload mount source or destination path (`PATH_MAX`).
+pub const MAX_MOUNT_PATH_BYTES: usize = 4096;
+/// Minimum permitted cgroup v2 `memory.max` limit (`4 MiB`).
+pub const MIN_MEMORY_MAX_BYTES: u64 = 4 * 1024 * 1024;
+/// Maximum permitted cgroup v2 `memory.max` limit (`1 TiB`).
+pub const MAX_MEMORY_MAX_BYTES: u64 = 1024 * 1024 * 1024 * 1024;
+/// Maximum permitted cgroup v2 `pids.max` limit.
+pub const MAX_PIDS_MAX: u32 = 65_536;
 
 /// Executable basenames unconditionally prohibited inside Cotis commands regardless of path prefix.
 pub const FORBIDDEN_BASENAMES: &[&str] = &[
@@ -126,6 +134,16 @@ pub const FORBIDDEN_ENV_KEYS: &[&str] = &[
     "TZDIR",
     "ZDOTDIR",
     "FPATH",
+    "OPENSSL_CONF",
+    "OPENSSL_ENGINES",
+    "OPENSSL_MODULES",
+    "DOTNET_STARTUP_HOOKS",
+    "CORECLR_PROFILER_PATH",
+    "LUA_INIT",
+    "LUA_CPATH",
+    "PHPRC",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
 ];
 
 /// Host source directory prefixes permitted for external workload private mounts.
@@ -260,11 +278,17 @@ pub fn validate_debug_ttl_seconds(ttl: u32) -> Result<u32, ValidationError> {
     Ok(ttl)
 }
 
-/// Validates cgroup v2 `ResourceLimits` positivity, paired CPU quota/period, and `io.weight` bounds.
+/// Validates cgroup v2 `ResourceLimits` bounds (`4 MiB..=1 TiB`, `pids_max` `1..=65_536`),
+/// paired CPU quota/period, and `io.weight` bounds.
 pub fn validate_resource_limits(limits: &ResourceLimits) -> Result<(), ValidationError> {
-    if limits.memory_max_bytes == 0 || limits.pids_max == 0 {
+    if !(MIN_MEMORY_MAX_BYTES..=MAX_MEMORY_MAX_BYTES).contains(&limits.memory_max_bytes) {
         return Err(ValidationError::InvalidResourceLimits(
-            "memory_max_bytes and pids_max must be positive",
+            "memory_max_bytes must be in 4 MiB..=1 TiB",
+        ));
+    }
+    if !(1..=MAX_PIDS_MAX).contains(&limits.pids_max) {
+        return Err(ValidationError::InvalidResourceLimits(
+            "pids_max must be in 1..=65536",
         ));
     }
     if (limits.cpu_quota_micros > 0 || limits.cpu_period_micros > 0)
@@ -446,7 +470,9 @@ pub fn validate_private_mounts(
     for mount in mounts {
         let err =
             || ValidationError::InvalidMount(format!("{}:{}", mount.source, mount.destination));
-        if !is_canonical_nonroot_abs_path(&mount.source)
+        if mount.source.len() > MAX_MOUNT_PATH_BYTES
+            || mount.destination.len() > MAX_MOUNT_PATH_BYTES
+            || !is_canonical_nonroot_abs_path(&mount.source)
             || !is_canonical_nonroot_abs_path(&mount.destination)
             || mount.source.contains(':')
             || mount.source.contains(',')
@@ -541,8 +567,10 @@ mod tests {
 
     #[test]
     fn validates_resource_limits_edges() {
+        assert_eq!(MIN_MEMORY_MAX_BYTES, 4_194_304);
+        assert_eq!(MAX_MEMORY_MAX_BYTES, 1_099_511_627_776);
         let valid_minimal = ResourceLimits {
-            memory_max_bytes: 1,
+            memory_max_bytes: MIN_MEMORY_MAX_BYTES,
             cpu_quota_micros: 0,
             cpu_period_micros: 0,
             pids_max: 1,
@@ -551,7 +579,7 @@ mod tests {
         assert_eq!(validate_resource_limits(&valid_minimal), Ok(()));
 
         let valid_full_min = ResourceLimits {
-            memory_max_bytes: 1,
+            memory_max_bytes: MIN_MEMORY_MAX_BYTES,
             cpu_quota_micros: 1_000,
             cpu_period_micros: 1_000,
             pids_max: 1,
@@ -560,10 +588,10 @@ mod tests {
         assert_eq!(validate_resource_limits(&valid_full_min), Ok(()));
 
         let valid_full_max = ResourceLimits {
-            memory_max_bytes: 1024,
+            memory_max_bytes: MAX_MEMORY_MAX_BYTES,
             cpu_quota_micros: 1_000_000,
             cpu_period_micros: 1_000_000,
-            pids_max: 64,
+            pids_max: MAX_PIDS_MAX,
             io_weight: 10_000,
         };
         assert_eq!(validate_resource_limits(&valid_full_max), Ok(()));
@@ -574,7 +602,19 @@ mod tests {
                 ..valid_minimal
             },
             ResourceLimits {
+                memory_max_bytes: MIN_MEMORY_MAX_BYTES - 1,
+                ..valid_minimal
+            },
+            ResourceLimits {
+                memory_max_bytes: MAX_MEMORY_MAX_BYTES + 1,
+                ..valid_minimal
+            },
+            ResourceLimits {
                 pids_max: 0,
+                ..valid_minimal
+            },
+            ResourceLimits {
+                pids_max: MAX_PIDS_MAX + 1,
                 ..valid_minimal
             },
             ResourceLimits {
@@ -669,6 +709,7 @@ mod tests {
     #[test]
     fn validates_workload_command_env_and_paths() {
         assert!(is_canonical_nonroot_abs_path("/usr/bin/app"));
+        assert!(is_canonical_nonroot_abs_path("/usr/bin/my app"));
         for bad_path in [
             "",
             "/",
@@ -777,6 +818,12 @@ mod tests {
             }
         }
         assert!(validate_workload_env([("OK_KEY", "bad\nval")]).is_err());
+        let exact_key = "K".repeat(MAX_ENV_KEY_BYTES);
+        let exact_val = "v".repeat(MAX_ENV_VALUE_BYTES);
+        assert_eq!(
+            validate_workload_env([(exact_key.as_str(), exact_val.as_str())]),
+            Ok(())
+        );
         let long_key = "K".repeat(MAX_ENV_KEY_BYTES + 1);
         let long_val = "v".repeat(MAX_ENV_VALUE_BYTES + 1);
         assert!(validate_workload_env([(long_key.as_str(), "v")]).is_err());
@@ -847,6 +894,7 @@ mod tests {
             ("/var/lib/ibitus/volumes/a", "/proc/self"),
             ("/var/lib/ibitus/volumes/a", "/dev/null"),
             ("/var/lib/ibitus/volumes/../aron", "/escape"),
+            ("/var/lib/ibitus/volumes/a", "/a:b"),
             ("/var/lib/ibitus/volumes/a", "/a,b"),
         ] {
             assert!(
@@ -888,5 +936,49 @@ mod tests {
             virtio_fs_dax: false,
         });
         assert!(validate_private_mounts(&overflow, false).is_err());
+
+        // Exact PATH_MAX (4096) mount source & destination boundaries.
+        let src_prefix = "/var/lib/ibitus/volumes/";
+        let exact_src = format!(
+            "{src_prefix}{}",
+            "a".repeat(MAX_MOUNT_PATH_BYTES - src_prefix.len())
+        );
+        let exact_dst = format!("/{}", "b".repeat(MAX_MOUNT_PATH_BYTES - 1));
+        assert_eq!(
+            validate_private_mounts(
+                &[PrivateMount {
+                    source: exact_src.clone(),
+                    destination: exact_dst.clone(),
+                    read_only: true,
+                    virtio_fs_dax: false,
+                }],
+                false
+            ),
+            Ok(())
+        );
+        assert!(
+            validate_private_mounts(
+                &[PrivateMount {
+                    source: format!("{exact_src}a"),
+                    destination: "/ok".to_owned(),
+                    read_only: true,
+                    virtio_fs_dax: false,
+                }],
+                false
+            )
+            .is_err()
+        );
+        assert!(
+            validate_private_mounts(
+                &[PrivateMount {
+                    source: "/var/lib/ibitus/volumes/ok".to_owned(),
+                    destination: format!("{exact_dst}b"),
+                    read_only: true,
+                    virtio_fs_dax: false,
+                }],
+                false
+            )
+            .is_err()
+        );
     }
 }

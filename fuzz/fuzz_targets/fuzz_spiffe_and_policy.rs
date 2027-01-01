@@ -12,6 +12,12 @@ use quatiara::transport::{
     GatewayEndpoint, MAX_UNIX_SOCKET_PATH_BYTES, MtlsClientMaterials, build_mtls_client_config,
     extract_single_spiffe_san,
 };
+use quatiara::v0::{PrivateMount, ResourceLimits};
+use quatiara::validation::{
+    validate_attestation_nonce, validate_debug_ttl_seconds, validate_grace_seconds, validate_mtu,
+    validate_pcr_mask, validate_private_mounts, validate_resource_limits, validate_sha256_hex,
+    validate_tail_lines, validate_vlan_id, validate_workload_command, validate_workload_env,
+};
 
 static DEFAULT_EVALUATOR: LazyLock<PolicyEvaluator> =
     LazyLock::new(|| PolicyEvaluator::new_default().expect("default policy must compile"));
@@ -190,5 +196,40 @@ fuzz_target!(|data: &[u8]| {
     let materials = MtlsClientMaterials::new(ca_pem.to_vec(), cert_pem.to_vec(), key_pem.to_vec());
     if let Ok(expected) = SpiffeId::parse("spiffe://ibitus.internal/system/oquenad") {
         let _ = build_mtls_client_config(&materials, &expected);
+    }
+
+    // Exercise quatiara::validation bounds and parsers on arbitrary fuzz input.
+    let n = u32::from_le_bytes([data[0], data[1], data[2], data[3]]);
+    let _ = validate_grace_seconds(n);
+    let _ = validate_tail_lines(n);
+    let _ = validate_vlan_id(n);
+    let _ = validate_mtu(n);
+    let _ = validate_debug_ttl_seconds(n);
+    let _ = validate_pcr_mask(n);
+    let _ = validate_attestation_nonce(payload);
+    let _ = validate_resource_limits(&ResourceLimits {
+        memory_max_bytes: u64::from(n),
+        cpu_quota_micros: u64::from(data[4]) * 100,
+        cpu_period_micros: u64::from(data[5]) * 10_000,
+        pids_max: n,
+        io_weight: u64::from(data[0]) * 50,
+    });
+    if let Ok(raw) = std::str::from_utf8(payload) {
+        let _ = validate_sha256_hex(raw);
+        let args: Vec<String> = raw.split('\n').map(str::to_owned).collect();
+        let _ = validate_workload_command(&args);
+        let envs: Vec<(&str, &str)> = raw.lines().filter_map(|line| line.split_once('=')).collect();
+        let _ = validate_workload_env(envs);
+        if let Some((src, dst)) = raw.split_once(':') {
+            let _ = validate_private_mounts(
+                &[PrivateMount {
+                    source: src.to_owned(),
+                    destination: dst.to_owned(),
+                    read_only: (data[0] & 1) != 0,
+                    virtio_fs_dax: (data[1] & 1) != 0,
+                }],
+                (data[2] & 1) != 0,
+            );
+        }
     }
 });
