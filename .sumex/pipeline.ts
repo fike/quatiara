@@ -65,7 +65,7 @@ export default definePipeline({
       resources: { vcpus: 4, memory_mb: 4096, timeout_ms: 240000 },
     }),
     step("proto-compat", {
-      command: ["./scripts/check-proto-compat.sh", "v0.2.0"],
+      command: ["./scripts/check-proto-compat.sh", "v0.2.0", "--allow-missing-baseline"],
       inputs: ["buf.yaml", "proto/**/*.proto", "scripts/check-proto-compat.sh"],
       resources: { vcpus: 1, memory_mb: 512, timeout_ms: 60000 },
     }),

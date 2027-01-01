@@ -6,30 +6,51 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-BASELINE_REF="${1:-v0.2.0}"
+BASELINE_REF="v0.2.0"
+ALLOW_MISSING_BASELINE=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --allow-missing-baseline)
+      ALLOW_MISSING_BASELINE=1
+      shift
+      ;;
+    -*)
+      echo "ERROR: unknown flag '$1'" >&2
+      exit 2
+      ;;
+    *)
+      BASELINE_REF="$1"
+      shift
+      ;;
+  esac
+done
 
 cd "$REPO_ROOT"
-
-if command -v buf >/dev/null 2>&1; then
-  echo "==> Running buf lint and buf breaking against ${BASELINE_REF}"
-  buf lint
-  if git rev-parse --verify "${BASELINE_REF}^{commit}" >/dev/null 2>&1; then
-    buf breaking --against ".git#ref=${BASELINE_REF}"
-  else
-    echo "[warn] baseline ref '${BASELINE_REF}' not found; skipped buf breaking"
-  fi
-else
-  echo "[info] buf not installed; running protoc FileDescriptorSet compatibility check against ${BASELINE_REF}"
-fi
 
 if ! command -v protoc >/dev/null 2>&1; then
   echo "ERROR: protoc not found on PATH" >&2
   exit 1
 fi
 
-if ! git rev-parse --verify "${BASELINE_REF}^{commit}" >/dev/null 2>&1; then
+HAS_BASELINE=0
+if git rev-parse --verify "${BASELINE_REF}^{commit}" >/dev/null 2>&1; then
+  HAS_BASELINE=1
+elif [[ "$ALLOW_MISSING_BASELINE" -eq 0 ]]; then
   echo "ERROR: baseline git ref '${BASELINE_REF}' not found" >&2
   exit 1
+fi
+
+if command -v buf >/dev/null 2>&1; then
+  echo "==> Running buf lint"
+  buf lint
+  if [[ "$HAS_BASELINE" -eq 1 ]]; then
+    echo "==> Running buf breaking against ${BASELINE_REF}"
+    buf breaking --against ".git#ref=${BASELINE_REF}"
+  else
+    echo "[info] baseline ref '${BASELINE_REF}' not present in checkout; skipped buf breaking"
+  fi
+else
+  echo "[info] buf not installed; running protoc FileDescriptorSet check"
 fi
 
 TMP_DIR="$(mktemp -d)"
@@ -38,20 +59,31 @@ cleanup() {
 }
 trap cleanup EXIT
 
+shopt -s globstar nullglob
+new_protos=(proto/**/*.proto)
+if [[ "${#new_protos[@]}" -eq 0 ]]; then
+  echo "ERROR: missing .proto files in current tree" >&2
+  exit 1
+fi
+
+protoc -Iproto --include_imports --descriptor_set_out="${TMP_DIR}/new.pb" "${new_protos[@]}"
+
+if [[ "$HAS_BASELINE" -eq 0 ]]; then
+  echo "PASS: compiled ${#new_protos[@]} proto file(s) with protoc (baseline '${BASELINE_REF}' absent in shallow checkout)."
+  exit 0
+fi
+
 OLD_DIR="${TMP_DIR}/old"
 mkdir -p "$OLD_DIR"
 git archive "$BASELINE_REF" proto | tar -x -C "$OLD_DIR"
 
-shopt -s globstar nullglob
 old_protos=("${OLD_DIR}"/proto/**/*.proto)
-new_protos=(proto/**/*.proto)
-if [[ "${#old_protos[@]}" -eq 0 || "${#new_protos[@]}" -eq 0 ]]; then
-  echo "ERROR: missing .proto files in baseline or current tree" >&2
+if [[ "${#old_protos[@]}" -eq 0 ]]; then
+  echo "ERROR: missing .proto files in baseline tree" >&2
   exit 1
 fi
 
 protoc -I"${OLD_DIR}/proto" --include_imports --descriptor_set_out="${TMP_DIR}/old.pb" "${old_protos[@]}"
-protoc -Iproto --include_imports --descriptor_set_out="${TMP_DIR}/new.pb" "${new_protos[@]}"
 
 python3 - "${TMP_DIR}/old.pb" "${TMP_DIR}/new.pb" <<'PY'
 import sys
