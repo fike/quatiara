@@ -11,9 +11,9 @@ unmaintained = "all"
 unsound = "all"
 ignore = [
     # Transitive-only via optional `policy` feature (`cedar-policy-core 4.16.0`, enabled by
-    # `ibitus-os` crates `oquenad` and `maiand`); no upstream non-chrono upgrade exists yet.
-    # Review by 2027-03-31 or when upstream cedar-policy removes chrono.
-    "RUSTSEC-2026-0543",
+    # `ibitus-os` crates `oquenad` and `maiand`); tracked in `.uirapia-baseline.json`
+    # (OpenVEX v0.2.0 `not_affected`, review deadline 2027-03-31) to avoid
+    # `warning[advisory-not-detected]` when the advisory is absent from cargo-deny's index.
 ]
 
 [licenses]
