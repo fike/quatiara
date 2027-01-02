@@ -13,12 +13,12 @@
 
 Quatiara enforces a strict boundary between sovereign IbitusOS nodes and external orchestrators:
 
-- **Node-Sovereign gRPC Contracts (`proto/ibitus/v0/`):** **8 `.proto` files** (`common.proto` + **7 typed RPC services**, **61 RPCs total**: `NodeService`, `CotisService`, `AronService`, `PisanService`, `InspectService`, `PisasuService`, `StorageService`) modeling only local hardware, Cotes, networking, observability, and A/B slots — never cluster schedulers.
+- **Node-Sovereign gRPC Contracts (`proto/ibitus/v0/`):** **8 `.proto` files** (`common.proto` + **7 typed RPC services**, **71 RPCs total**: `NodeService` 12, `CotisService` 19, `AronService` 5, `PisanService` 6, `InspectService` 10, `PisasuService` 9, `StorageService` 10) modeling only local hardware, Cotes, networking, observability, and A/B slots — never cluster schedulers.
 - **WASI 0.3 Capability Contract (`wit/ibitus-cotis/world.wit`):** Zero-ambient-authority WIT world (`ibitus:cotis@0.1.0`) for Tier 3 Wasmtime components (`identity`, `telemetry`, `lifecycle`).
-- **Cedar Default-Deny Authorization (`policy/cedar/`):** Strongly typed `ibitus.cedarschema`, baseline `default-deny.cedar`, and pinned **`immutable-forbid.cedar`** (enforcing cross-trust-domain deny, `CotisDebug` `1..=900 s` bounds, and M-of-N `BreakGlassOverride` `quorum >= 2` even when hot-swapping signed **`SignedPolicyBundle`** updates).
-- **Rust Crate (`src/`, `#![forbid(unsafe_code)]`):** Generates `tonic`/`prost` stubs alongside strict single-SAN SPIFFE URI validation (`SpiffeId::parse`), shared workload/command/env/mount validators (`quatiara::validation`), and Cedar policy evaluation (`PolicyEvaluator`).
+- **Cedar Default-Deny Authorization (`policy/cedar/`):** Strongly typed `ibitus.cedarschema` (**25 Actions**, **5 roles**: `operator`, `auditor`, `updater`, `debugger`, `orchestrator`), baseline `default-deny.cedar`, and pinned **`immutable-forbid.cedar`** (enforcing cross-trust-domain deny, `CotisDebug` `1..=900 s` bounds, and M-of-N `BreakGlassOverride` `quorum >= 2` even when hot-swapping signed **`SignedPolicyBundle`** updates).
+- **Rust Crate (`src/`, `#![forbid(unsafe_code)]`):** Generates `tonic`/`prost` stubs alongside strict single-SAN SPIFFE URI validation (`SpiffeId::parse`), shared workload/command/env/mount validators (`quatiara::validation`), Cedar policy evaluation (`PolicyEvaluator`), and PQ-TLS 1.3 transport helpers (`TCP_NODELAY` + HTTP/2 keepalive).
 
-> **Implementation Scope (`v0.2.0` vs. Phases 2–3):** All 7 `ibitus.v0` services (`NodeService`, `CotisService`, `AronService`, `PisanService`, `InspectService`, `PisasuService`, `StorageService`), `SpiffeId::parse`, shared `validation`, Cedar `PolicyEvaluator`, `boasaba::TierMapper`, and live `boasaba::BoasabaClient` mTLS RPC bridging are shipped in `v0.2.0`; Tier 2 Firecracker/Cloud Hypervisor VMMs, Wasmtime WASI 0.3 runtime execution, `raicus` eBPF `sockmap`/LSM programs, `asoium`, and dual-SPIRE HA server clusters remain scheduled for Phases 2–3.
+> **Implementation Scope (`v0.3.0` verified on `main`, pre-tag, vs. `v0.4.0+`):** Additive `ibitus.v0` extensions verified on `main` add CRI v1 streaming/stats (`ExecCotis`, `AttachCotis`, `StreamCotisLogs`, `PortForwardCotis`, `GetCotisStats`, `ListCotisStats`), `ImageGC` & `RemoveImage`, `GetStorageDiskUsage`, NUMA/PCIe/GPU/SR-IOV hardware inventory/topology (`GetHardwareInventory`, `GetTopology`), datacenter bonding/bridge/VRF contracts on `PisanService`, the `orchestrator` Cedar role + `CotisExec` action, `TCP_NODELAY` + HTTP/2 keepalive, `ring` ban in `deny.toml`, and `buf lint`/`buf breaking` + `cargo-semver-checks` gates. Tier 2 Firecracker/Cloud Hypervisor VMMs, Wasmtime WASI 0.3 runtime execution, `raicus` eBPF `sockmap`/LSM programs, `asoium`, and dual-SPIRE HA server clusters remain scheduled for `v0.4.0+` (Phases 2–3).
 
 ![IbitusOS Four-Repository Architecture and Least-Awareness Boundaries](./docs/assets/four-repo-topology.svg)
 
@@ -29,16 +29,17 @@ Quatiara enforces a strict boundary between sovereign IbitusOS nodes and externa
 | Repository | Responsibility | Docs Link |
 | :--- | :--- | :--- |
 | **`quatiara`** | Formal `.proto`/WIT contracts, Cedar schemas/policies, ADRs, Threat Model & Rust bindings | [`docs/README.md`](./docs/README.md) |
-| [`ibitus-os`](https://github.com/fike/ibitus-os) | 10-crate host Rust workspace (`ipisd`, `ibitus-cotis-rt`, 6 System Cotes, `tecus`, `ibctl`) & web portal | [`ibitus-os` Docs](https://fike.github.io/ibitus-os/docs/) |
-| [`monangar`](https://github.com/fike/monangar) | Reproducible Linux `6.12.121` KSPP kernel + signed UKI + EROFS + `dm-verity` (`8 GiB` GPT A/B, `sysext`) | [`monangar/docs/README.md`](https://github.com/fike/monangar/blob/main/docs/README.md) |
-| [`boasaba`](https://github.com/fike/boasaba) | Fail-closed CRI/Nomad external orchestrator bridge (zero `ibitus-os` dependencies) | [`boasaba/README.md`](https://github.com/fike/boasaba/blob/main/README.md) |
+| [`ibitus-os`](https://github.com/fike/ibitus-os) | 11-crate host Rust workspace (`ipisd`, `ibitus-cotis-rt`, `ibitus-tpm2-wire`, 6 backend daemons + `ntp-daemon` supervised, `tecus`, `ibctl`) & web portal | [`ibitus-os` Docs](https://fike.github.io/ibitus-os/docs/) |
+| [`monangar`](https://github.com/fike/monangar) | Reproducible Linux `6.12.121` KSPP kernel + signed UKI + EROFS + `dm-verity` (`8 GiB` GPT A/B, ISO/PXE installer, `sysext`, 10 KVM E2Es) | [`monangar/docs/README.md`](https://github.com/fike/monangar/blob/main/docs/README.md) |
+| [`boasaba`](https://github.com/fike/boasaba) | Fail-closed CRI/Nomad external orchestrator library + `boasaba-cri` v1 UDS daemon (zero `ibitus-os` dependencies) | [`boasaba/README.md`](https://github.com/fike/boasaba/blob/main/README.md) |
 
 ---
 
 ## Verification & Quality Gates
 
-- **Statement coverage:** `96.16%` lines (`cargo llvm-cov --workspace --all-features`)
-- **Mutation testing:** `161/172` viable caught (`11` surviving, `41` unviable — full `cargo mutants --all-features` audit tracked for `v0.3.0`)
+- **Statement coverage:** `95.71%` lines (`cargo llvm-cov --workspace --all-features`)
+- **Mutation testing:** `policy.rs`: `12/0` viable caught; `validation.rs`: `155/155` caught
+- **Contract gates:** `buf lint`, `buf breaking --against '.git#ref=v0.2.0,subdir=proto'`, `cargo-semver-checks`, `ring` banned in `deny.toml`
 - **AppSec scan:** `0` findings (`uirapia scan .`)
 
 ```bash
