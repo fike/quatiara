@@ -23,14 +23,20 @@ use quatiara::validation::{
 static DEFAULT_EVALUATOR: LazyLock<PolicyEvaluator> =
     LazyLock::new(|| PolicyEvaluator::new_default().expect("default policy must compile"));
 
-const ACTIONS: [Action; 17] = [
+const ACTIONS: [Action; 25] = [
     Action::NodeRead,
     Action::NodeAdmin,
+    Action::NodeReset,
+    Action::NodeConfigApply,
+    Action::PolicyBundleInstall,
+    Action::BreakGlassOverride,
+    Action::HardwareRead,
     Action::CotisRead,
     Action::CotisManage,
     Action::CotisExec,
     Action::CotisDebug,
     Action::AronRead,
+    Action::AronAttest,
     Action::AronMintJwt,
     Action::PisanRead,
     Action::PisanManage,
@@ -39,8 +45,10 @@ const ACTIONS: [Action; 17] = [
     Action::InspectExportUnsanitized,
     Action::PisasuRead,
     Action::PisasuUpdate,
+    Action::PisasuSysextManage,
     Action::StorageRead,
     Action::StorageManage,
+    Action::StorageRecoveryEscrow,
 ];
 
 fuzz_target!(|data: &[u8]| {

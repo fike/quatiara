@@ -36,6 +36,9 @@ multiple-versions = "warn"
 wildcards = "deny"
 allow-wildcard-paths = true
 highlight = "all"
+deny = [
+    { name = "ring", reason = "Use aws-lc-rs as the single cryptographic provider" },
+]
 
 [sources]
 unknown-registry = "deny"
