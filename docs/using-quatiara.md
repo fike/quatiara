@@ -13,12 +13,13 @@ This guide is for developers integrating with **IbitusOS** node-sovereign APIs f
 
 | Feature Flag | Default? | What It Enables |
 | :--- | :--- | :--- |
-| `policy` | Yes | `quatiara::policy` (`PolicyEvaluator`, Cedar `4.15`, `ValidationMode::Strict`) |
-| `grpc-transport` | Yes | `tonic` router and transport support for `quatiara::v0` stubs |
-| `client-transport` | No | `quatiara::transport` (PQ-TLS 1.3 mTLS connector, `GatewayEndpoint`, `MtlsClientMaterials`, key zeroization, `x509-parser`) |
+| `policy` | Yes | `quatiara::policy` (`PolicyEvaluator`, Cedar `4.16`, `ValidationMode::Strict`, **25 Actions** & **5 roles** incl. `orchestrator`) |
+| `grpc-transport` | Yes | `tonic` router and transport support for `quatiara::v0` stubs (**71 RPCs** across 7 services) |
+| `client-transport` | No | `quatiara::transport` (PQ-TLS 1.3 mTLS connector with `TCP_NODELAY` & HTTP/2 keepalive, `GatewayEndpoint`, `MtlsClientMaterials`, key zeroization, `x509-parser`) |
 
 ```toml
 [dependencies]
+# Tagged release (v0.2.0); main carries additive v0.3.0 (pre-tag) ibitus.v0 contracts
 quatiara = { git = "https://github.com/fike/quatiara", tag = "v0.2.0", features = ["client-transport"] }
 ```
 
@@ -26,7 +27,7 @@ quatiara = { git = "https://github.com/fike/quatiara", tag = "v0.2.0", features 
 
 ## 2. Connecting with `quatiara::transport` (`client-transport`)
 
-`GatewayEndpoint::parse` accepts only `unix:///abs/path` (`<= 107` bytes `sun_path`) or `https://host:port`. Default `TransportTimeouts`: `connect = 5 s`, `tls_handshake = 5 s`, `rpc = 30 s` (zero durations rejected).
+`GatewayEndpoint::parse` accepts only `unix:///abs/path` (`<= 107` bytes `sun_path`) or `https://host:port`. Default `TransportTimeouts`: `connect = 5 s`, `tls_handshake = 5 s`, `rpc = 30 s` (zero durations rejected). Client TCP connections explicitly enable `TCP_NODELAY` (`set_nodelay(true)`) and HTTP/2 keepalive so long-lived mTLS channels avoid Linux `40 ms` delayed-ACK stalls and survive peer restarts cleanly.
 
 | Verification Mode | When to Use | Server Certificate Requirement |
 | :--- | :--- | :--- |
