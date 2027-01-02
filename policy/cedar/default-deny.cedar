@@ -119,3 +119,33 @@ permit (
 ) when {
     principal.roles.contains("debugger") && principal.trust_domain == resource.trust_domain
 };
+
+// Orchestrator role: least-privilege CRI/external bridge scope (e.g. boasaba-cri).
+// Explicitly excludes host power/reset, config, policy, break-glass, OTA, escrow, debug, and unsanitized exports.
+permit (
+    principal,
+    action in [
+        Ibitus::Action::"NodeRead",
+        Ibitus::Action::"HardwareRead",
+        Ibitus::Action::"CotisRead",
+        Ibitus::Action::"StorageRead",
+        Ibitus::Action::"StorageManage"
+    ],
+    resource is Ibitus::Node
+) when {
+    principal.roles.contains("orchestrator") && principal.trust_domain == resource.trust_domain
+};
+
+// Orchestrator role: workload Cotis lifecycle and streaming exec/attach/logs/port-forward
+// (System Cotes & host root blocked by immutable-forbid.cedar).
+permit (
+    principal,
+    action in [
+        Ibitus::Action::"CotisRead",
+        Ibitus::Action::"CotisManage",
+        Ibitus::Action::"CotisExec"
+    ],
+    resource is Ibitus::Cotis
+) when {
+    principal.roles.contains("orchestrator") && principal.trust_domain == resource.trust_domain
+};

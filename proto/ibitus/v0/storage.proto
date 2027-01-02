@@ -8,6 +8,7 @@ service StorageService {
   rpc GetStatePartitionStatus(GetStatePartitionStatusRequest) returns (GetStatePartitionStatusResponse);
   rpc PullImage(PullImageRequest) returns (PullImageResponse);
   rpc ListImages(ListImagesRequest) returns (ListImagesResponse);
+  rpc RemoveImage(RemoveImageRequest) returns (RemoveImageResponse);
   rpc PruneImages(PruneImagesRequest) returns (PruneImagesResponse);
   rpc CreateVolume(CreateVolumeRequest) returns (CreateVolumeResponse);
   rpc DeleteVolume(DeleteVolumeRequest) returns (DeleteVolumeResponse);
@@ -135,4 +136,13 @@ message GetStorageDiskUsageResponse {
   uint64 image_store_bytes = 4;
   uint64 unique_layer_bytes = 5;
   repeated LayerUsageRecord layers = 6;
+}
+
+message RemoveImageRequest {
+  string image_ref = 1;
+}
+
+message RemoveImageResponse {
+  bool removed = 1;
+  string removed_digest_sha256 = 2;
 }

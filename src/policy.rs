@@ -1694,4 +1694,141 @@ permit (
                 .allowed
         );
     }
+
+    #[test]
+    fn orchestrator_role_follows_least_privilege() {
+        let eval = PolicyEvaluator::new_default().unwrap();
+        let allow_all = PolicyEvaluator::from_sources(
+            DEFAULT_SCHEMA_SRC,
+            "permit(principal, action, resource);",
+        )
+        .unwrap();
+        let node = TargetResource::node("node-01", TRUST_DOMAIN);
+        let host_node = TargetResource::Node {
+            id: "host".to_owned(),
+            trust_domain: TRUST_DOMAIN.to_owned(),
+            is_host_root: true,
+        };
+        let workload = TargetResource::workload_cotis("pod-01", TRUST_DOMAIN);
+        let system = TargetResource::system_cotis("arond", TRUST_DOMAIN);
+        let host_cotis = TargetResource::Cotis {
+            id: "host".to_owned(),
+            trust_domain: TRUST_DOMAIN.to_owned(),
+            is_system_cotis: false,
+            is_host_root: true,
+        };
+        let foreign_node = TargetResource::node("node-99", "other.example");
+        let foreign_workload = TargetResource::workload_cotis("pod-99", "other.example");
+        let orch = principal("/role/orchestrator/boasaba-cri");
+
+        for action in [
+            Action::NodeRead,
+            Action::HardwareRead,
+            Action::CotisRead,
+            Action::StorageRead,
+            Action::StorageManage,
+        ] {
+            assert!(
+                eval.authorize_spiffe_principal(&orch, action, &node, RequestContext::none())
+                    .unwrap()
+                    .allowed,
+                "orchestrator must be allowed {action:?} on matching Node"
+            );
+            assert!(
+                !eval
+                    .authorize_spiffe_principal(
+                        &orch,
+                        action,
+                        &foreign_node,
+                        RequestContext::none()
+                    )
+                    .unwrap()
+                    .allowed,
+                "orchestrator must be denied {action:?} on cross-domain Node"
+            );
+            assert!(
+                !allow_all
+                    .authorize_spiffe_principal(&orch, action, &host_node, RequestContext::none())
+                    .unwrap()
+                    .allowed,
+                "immutable forbid must block {action:?} on host_root Node"
+            );
+        }
+
+        for action in [Action::CotisRead, Action::CotisManage, Action::CotisExec] {
+            assert!(
+                eval.authorize_spiffe_principal(&orch, action, &workload, RequestContext::none())
+                    .unwrap()
+                    .allowed,
+                "orchestrator must be allowed {action:?} on workload Cotis"
+            );
+            assert!(
+                !eval
+                    .authorize_spiffe_principal(
+                        &orch,
+                        action,
+                        &foreign_workload,
+                        RequestContext::none()
+                    )
+                    .unwrap()
+                    .allowed,
+                "orchestrator must be denied {action:?} on cross-domain Cotis"
+            );
+            for blocked in [&system, &host_cotis] {
+                assert!(
+                    !allow_all
+                        .authorize_spiffe_principal(&orch, action, blocked, RequestContext::none())
+                        .unwrap()
+                        .allowed,
+                    "immutable forbid must block {action:?} on {blocked:?}"
+                );
+            }
+        }
+
+        for denied_node_action in [
+            Action::NodeAdmin,
+            Action::NodeReset,
+            Action::NodeConfigApply,
+            Action::PolicyBundleInstall,
+            Action::BreakGlassOverride,
+            Action::PisasuUpdate,
+            Action::PisasuSysextManage,
+            Action::StorageRecoveryEscrow,
+            Action::PisanManage,
+            Action::InspectExportUnsanitized,
+        ] {
+            assert!(
+                !eval
+                    .authorize_spiffe_principal(
+                        &orch,
+                        denied_node_action,
+                        &node,
+                        RequestContext::none()
+                    )
+                    .unwrap()
+                    .allowed,
+                "orchestrator must be denied {denied_node_action:?} on Node"
+            );
+        }
+
+        for denied_cotis_action in [
+            Action::CotisDebug,
+            Action::AronMintJwt,
+            Action::InspectCapture,
+            Action::InspectExportUnsanitized,
+        ] {
+            assert!(
+                !eval
+                    .authorize_spiffe_principal(
+                        &orch,
+                        denied_cotis_action,
+                        &workload,
+                        RequestContext::with_ttl(60)
+                    )
+                    .unwrap()
+                    .allowed,
+                "orchestrator must be denied {denied_cotis_action:?} on Cotis"
+            );
+        }
+    }
 }

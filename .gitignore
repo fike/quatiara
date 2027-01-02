@@ -21,7 +21,10 @@
 mutants.out/
 mutants.out.old/
 /fuzz/target/
-/fuzz/corpus/
+/fuzz/corpus/*
+!/fuzz/corpus/fuzz_spiffe_and_policy/
+/fuzz/corpus/fuzz_spiffe_and_policy/*
+!/fuzz/corpus/fuzz_spiffe_and_policy/*.seed
 /fuzz/artifacts/
 /dist/
 /.sumex-data*/

@@ -726,9 +726,53 @@ pub fn build_oquenad_client_config(
     build_mtls_client_config(materials, &expected)
 }
 
+/// Default HTTP/2 keepalive ping interval on mTLS client channels.
+const DEFAULT_HTTP2_KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(20);
+/// Default HTTP/2 keepalive ping timeout on mTLS client channels.
+const DEFAULT_HTTP2_KEEP_ALIVE_TIMEOUT: Duration = Duration::from_secs(10);
+/// Default TCP keepalive probe interval on remote mTLS client channels.
+const DEFAULT_TCP_KEEPALIVE: Duration = Duration::from_secs(30);
+
+fn build_tonic_endpoint(
+    endpoint: &GatewayEndpoint,
+    client_tls: Arc<ClientConfig>,
+    sni_override: Option<&str>,
+    timeouts: TransportTimeouts,
+    channel_rpc_timeout: Option<Duration>,
+) -> Result<(Endpoint, TlsConnector, ServerName<'static>), TransportError> {
+    if timeouts.connect.is_zero() || timeouts.tls_handshake.is_zero() {
+        return Err(TransportError::Tls(
+            "transport connect and TLS handshake timeouts must be non-zero".to_owned(),
+        ));
+    }
+    if let Some(rpc) = channel_rpc_timeout
+        && rpc.is_zero()
+    {
+        return Err(TransportError::Tls(
+            "transport RPC timeout must be non-zero when specified".to_owned(),
+        ));
+    }
+    let sni_host = sni_override.unwrap_or_else(|| endpoint.default_sni());
+    let sni = ServerName::try_from(sni_host.to_owned())
+        .map_err(|e| TransportError::Tls(format!("invalid TLS SNI '{sni_host}': {e}")))?;
+    let connector = TlsConnector::from(client_tls);
+
+    let total_connect_timeout = timeouts.connect.saturating_add(timeouts.tls_handshake);
+    let mut tonic_endpoint = Endpoint::from_shared(endpoint.endpoint_uri())?
+        .connect_timeout(total_connect_timeout)
+        .http2_keep_alive_interval(DEFAULT_HTTP2_KEEP_ALIVE_INTERVAL)
+        .keep_alive_timeout(DEFAULT_HTTP2_KEEP_ALIVE_TIMEOUT)
+        .keep_alive_while_idle(true)
+        .tcp_keepalive(Some(DEFAULT_TCP_KEEPALIVE));
+    if let Some(rpc) = channel_rpc_timeout {
+        tonic_endpoint = tonic_endpoint.timeout(rpc);
+    }
+    Ok((tonic_endpoint, connector, sni))
+}
+
 /// Connects an mTLS HTTP/2 `tonic::transport::Channel` to `endpoint` enforcing `sni_override`
-/// (or endpoint-derived SNI), non-zero connect/handshake/RPC timeouts, UDS symlink rejection, and
-/// `h2` ALPN negotiation.
+/// (or endpoint-derived SNI), non-zero connect/handshake/RPC timeouts, HTTP/2 + TCP keepalives,
+/// UDS symlink rejection, and `h2` ALPN negotiation.
 pub async fn connect_mtls_channel(
     endpoint: &GatewayEndpoint,
     client_tls: Arc<ClientConfig>,
@@ -736,15 +780,13 @@ pub async fn connect_mtls_channel(
     timeouts: TransportTimeouts,
 ) -> Result<Channel, TransportError> {
     timeouts.validate()?;
-    let sni_host = sni_override.unwrap_or_else(|| endpoint.default_sni());
-    let sni = ServerName::try_from(sni_host.to_owned())
-        .map_err(|e| TransportError::Tls(format!("invalid TLS SNI '{sni_host}': {e}")))?;
-    let connector = TlsConnector::from(client_tls);
-
-    let total_connect_timeout = timeouts.connect.saturating_add(timeouts.tls_handshake);
-    let tonic_endpoint = Endpoint::from_shared(endpoint.endpoint_uri())?
-        .connect_timeout(total_connect_timeout)
-        .timeout(timeouts.rpc);
+    let (tonic_endpoint, connector, sni) = build_tonic_endpoint(
+        endpoint,
+        client_tls,
+        sni_override,
+        timeouts,
+        Some(timeouts.rpc),
+    )?;
 
     let channel = match endpoint {
         GatewayEndpoint::Unix(path) => {
@@ -824,6 +866,97 @@ pub async fn connect_mtls_channel(
                     }
                 }))
                 .await?
+        }
+    };
+
+    Ok(channel)
+}
+
+/// Lazily constructs an mTLS HTTP/2 `tonic::transport::Channel` with HTTP/2 + TCP keepalives,
+/// UDS symlink rejection, `TCP_NODELAY`, mandatory `h2` ALPN negotiation, and optional
+/// channel-wide RPC timeout (pass `None` when enforcing per-RPC deadlines).
+pub fn connect_mtls_channel_lazy(
+    endpoint: &GatewayEndpoint,
+    client_tls: Arc<ClientConfig>,
+    sni_override: Option<&str>,
+    timeouts: TransportTimeouts,
+    channel_rpc_timeout: Option<Duration>,
+) -> Result<Channel, TransportError> {
+    let (tonic_endpoint, connector, sni) = build_tonic_endpoint(
+        endpoint,
+        client_tls,
+        sni_override,
+        timeouts,
+        channel_rpc_timeout,
+    )?;
+
+    let channel = match endpoint {
+        GatewayEndpoint::Unix(path) => {
+            let path = path.clone();
+            tonic_endpoint.connect_with_connector_lazy(service_fn(move |_| {
+                let path = path.clone();
+                let connector = connector.clone();
+                let sni = sni.clone();
+                async move {
+                    let check_path = path.clone();
+                    tokio::task::spawn_blocking(move || ensure_uds_target_not_symlink(&check_path))
+                        .await
+                        .map_err(|e| {
+                            std::io::Error::other(format!("UDS path validation join error: {e}"))
+                        })??;
+                    let raw = tokio::time::timeout(timeouts.connect, UnixStream::connect(&path))
+                        .await
+                        .map_err(|_| {
+                            std::io::Error::new(
+                                std::io::ErrorKind::TimedOut,
+                                "UDS transport connect timed out",
+                            )
+                        })??;
+                    let tls =
+                        tokio::time::timeout(timeouts.tls_handshake, connector.connect(sni, raw))
+                            .await
+                            .map_err(|_| {
+                                std::io::Error::new(
+                                    std::io::ErrorKind::TimedOut,
+                                    "TLS handshake timed out",
+                                )
+                            })??;
+                    verify_h2_alpn(tls.get_ref().1.alpn_protocol())?;
+                    Ok::<_, std::io::Error>(TokioIo::new(tls))
+                }
+            }))
+        }
+        GatewayEndpoint::Https { .. } => {
+            let addr = endpoint
+                .tcp_connect_addr()
+                .ok_or_else(|| TransportError::InvalidEndpoint(endpoint.endpoint_uri()))?;
+            tonic_endpoint.connect_with_connector_lazy(service_fn(move |_| {
+                let addr = addr.clone();
+                let connector = connector.clone();
+                let sni = sni.clone();
+                async move {
+                    let raw = tokio::time::timeout(timeouts.connect, TcpStream::connect(&addr))
+                        .await
+                        .map_err(|_| {
+                            std::io::Error::new(
+                                std::io::ErrorKind::TimedOut,
+                                "TCP transport connect timed out",
+                            )
+                        })??;
+                    let _ = raw.set_nodelay(true);
+                    let tls =
+                        tokio::time::timeout(timeouts.tls_handshake, connector.connect(sni, raw))
+                            .await
+                            .map_err(|_| {
+                                std::io::Error::new(
+                                    std::io::ErrorKind::TimedOut,
+                                    "TLS handshake timed out",
+                                )
+                            })??;
+                    verify_h2_alpn(tls.get_ref().1.alpn_protocol())?;
+                    Ok::<_, std::io::Error>(TokioIo::new(tls))
+                }
+            }))
         }
     };
 
@@ -1806,5 +1939,99 @@ mod tests {
             "node-test-01"
         );
         srv2_handle.abort();
+    }
+
+    #[tokio::test]
+    async fn connect_mtls_channel_lazy_validates_timeouts_and_connects_after_server_start() {
+        let pki = TestPki::new();
+        let (srv_cert, srv_key, _) = pki.issue_server(
+            &["spiffe://ibitus.internal/system/oquenad"],
+            &["localhost"],
+            &[IpAddr::V4(Ipv4Addr::LOCALHOST)],
+        );
+        let (cli_cert, cli_key) = pki.issue_client("spiffe://ibitus.internal/role/operator/lazy");
+        let materials = MtlsClientMaterials::new(pki.ca_pem.clone(), cli_cert, cli_key);
+        let client_tls = build_oquenad_client_config(&materials, "ibitus.internal").unwrap();
+
+        // Reserve an ephemeral port and close the listener so server is initially absent.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let ep = GatewayEndpoint::parse(&format!("https://127.0.0.1:{port}")).unwrap();
+
+        // Zero connect/handshake/explicit-rpc timeouts must fail closed.
+        assert!(
+            connect_mtls_channel_lazy(
+                &ep,
+                client_tls.clone(),
+                None,
+                TransportTimeouts {
+                    connect: Duration::ZERO,
+                    ..TransportTimeouts::default()
+                },
+                None,
+            )
+            .is_err()
+        );
+        assert!(
+            connect_mtls_channel_lazy(
+                &ep,
+                client_tls.clone(),
+                None,
+                TransportTimeouts::default(),
+                Some(Duration::ZERO),
+            )
+            .is_err()
+        );
+
+        // Constructing lazy channel succeeds before server accepts.
+        let lazy_ch = connect_mtls_channel_lazy(
+            &ep,
+            client_tls,
+            Some("localhost"),
+            TransportTimeouts::default(),
+            None,
+        )
+        .expect("lazy channel must construct while server is down");
+
+        // Now bind the reserved port with the real PQ-mTLS server and invoke an RPC.
+        let srv_tls = build_test_server_tls(&pki.ca_pem, &srv_cert, &srv_key, true);
+        let acceptor = tokio_rustls::TlsAcceptor::from(srv_tls);
+        let (tx, rx) = tokio::sync::mpsc::channel(4);
+        let accept_task = tokio::spawn(async move {
+            loop {
+                let Ok((tcp, _)) = listener.accept().await else {
+                    break;
+                };
+                let _ = tcp.set_nodelay(true);
+                let Ok(tls) = acceptor.accept(tcp).await else {
+                    continue;
+                };
+                if tx
+                    .send(Ok::<_, std::io::Error>(MockTlsStream(tls)))
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+        let router = tonic::transport::Server::builder()
+            .add_service(crate::v0::node_service_server::NodeServiceServer::new(
+                MockNodeService {
+                    delay: Duration::ZERO,
+                },
+            ))
+            .serve_with_incoming(tokio_stream::wrappers::ReceiverStream::new(rx));
+        let srv_task = tokio::spawn(router);
+
+        let info = NodeServiceClient::new(lazy_ch)
+            .get_node_info(GetNodeInfoRequest {})
+            .await
+            .expect("lazy channel must connect once server starts")
+            .into_inner();
+        assert_eq!(info.node_id, "node-test-01");
+
+        accept_task.abort();
+        srv_task.abort();
     }
 }

@@ -11,8 +11,8 @@ unmaintained = "all"
 unsound = "all"
 ignore = [
     # Transitive-only via optional `policy` feature (`cedar-policy-core 4.16.0`);
-    # review by 2027-03-31 or when upstream cedar-policy removes chrono.
-    "RUSTSEC-2026-0543",
+    # tracked in `.uirapia-baseline.json` (OpenVEX v0.2.0 `not_affected`, review deadline 2027-03-31)
+    # to avoid `warning[advisory-not-detected]` when absent from cargo-deny's index.
 ]
 
 [licenses]
@@ -39,6 +39,9 @@ multiple-versions = "warn"
 wildcards = "deny"
 allow-wildcard-paths = true
 highlight = "all"
+deny = [
+    { name = "ring", reason = "Use aws-lc-rs as the single cryptographic provider" },
+]
 
 [sources]
 unknown-registry = "deny"
