@@ -19,8 +19,8 @@ This guide is for developers integrating with **IbitusOS** node-sovereign APIs f
 
 ```toml
 [dependencies]
-# Tagged release (v0.2.0); main carries additive v0.3.0 (pre-tag) ibitus.v0 contracts
-quatiara = { git = "https://github.com/fike/quatiara", tag = "v0.2.0", features = ["client-transport"] }
+# Tagged release (v0.3.0) with additive ibitus.v0 contracts
+quatiara = { git = "https://github.com/fike/quatiara", tag = "v0.3.0", features = ["client-transport"] }
 ```
 
 ---

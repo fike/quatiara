@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2027-01-02
+
+### Added
+
+- **CRI Streaming, Stats, `ImageGC` & Hardware Topology Contracts (`#46`)**: Added additive `ibitus.v0` RPCs for `ExecCotis`, `AttachCotis`, `StreamCotisLogs`, `PortForwardCotis`, `GetCotisStats`, `ListCotisStats`, `ImageGC`, `GetStorageDiskUsage`, `GetHardwareInventory`, and `GetTopology`.
+- **Datacenter Bonding, Bridge & VRF Contracts (`#47`)**: Added additive `PisanService` Protobuf/gRPC contracts for datacenter link bonding, bridging, and VRF configuration.
+- **`RemoveImage`, `orchestrator` Role, Keepalives & Fuzz Replay (`#55`)**: Added `RemoveImage` RPC, the `orchestrator` Cedar role with `CotisExec` authorization, HTTP/2 keepalives on `quatiara::transport`, a `ring` ban in `deny.toml`, and fuzz corpus replay coverage.
+
+### Fixed
+
+- **Validation, Transport Hardening & Mutation Closure (`#43`)**: Hardened field validation and PQ-mTLS transport checks, closed mutation gaps, and enforced reproducible release packaging.
+- **Client HTTPS `TCP_NODELAY` (`#50`)**: Enabled `TCP_NODELAY` on client HTTPS connections to avoid Linux delayed-ACK stalls.
+- **Release Workflow Fixes (`#55`)**: Fixed release artifact verification and packaging edge cases in `release.yml`.
+
+### Changed
+
+- **Unified 4-Repo Scripts, Sumex CI & Release Gates (`#49`, `#51`, `#52`, `#56`)**: Unified shared verification/packaging scripts across all 4 repositories, added `buf lint`/`buf breaking`, `cargo-semver-checks`, `cargo-deny`, and `quatiara` pin checks, and aligned Sumex and GitHub release workflows.
+- **Dependency Refreshes & Documentation (`#37`, `#38`, `#39`, `#40`, `#48`, `#57`)**: Refreshed root and `fuzz/Cargo.lock` dependencies, updated `README.md`, architecture SVG diagrams, cross-project design lineage overview, and crate usage guide for `v0.3.0`.
+
 ## [0.2.0] - 2026-12-27
 
 ### Added
